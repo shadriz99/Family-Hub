@@ -4,15 +4,19 @@ declare(strict_types=1);
 
 namespace App\Modules\Organizer\Providers;
 
+use App\Modules\Organizer\Commands\RollNoteRemindersCommand;
 use App\Modules\Organizer\Commands\RollRecurringTasksCommand;
+use App\Modules\Organizer\Integrations\NoteReminderCalendarSource;
 use App\Modules\Organizer\Integrations\OrganizerAlertSource;
 use App\Modules\Organizer\Integrations\OrganizerEventCalendarSource;
 use App\Modules\Organizer\Integrations\OrganizerHouseholdExporter;
 use App\Modules\Organizer\Integrations\OrganizerSummaryWidget;
 use App\Modules\Organizer\Integrations\OrganizerTaskCalendarSource;
+use App\Modules\Organizer\Livewire\Calendar\EventForm as CalendarEventForm;
 use App\Modules\Organizer\Livewire\Calendar\Index as CalendarIndex;
 use App\Modules\Organizer\Livewire\Notes\Editor as NoteEditor;
 use App\Modules\Organizer\Livewire\Notes\Index as NotesIndex;
+use App\Modules\Organizer\Livewire\Notes\NoteMediaAttachments;
 use App\Modules\Organizer\Livewire\Reminders\Index as RemindersIndex;
 use App\Modules\Organizer\Livewire\Shopping\Index as ShoppingIndex;
 use App\Modules\Organizer\Livewire\Shopping\Show as ShoppingShow;
@@ -29,6 +33,7 @@ final class OrganizerServiceProvider extends ServiceProvider
         // Register integrations as tagged singletons
         $this->app->singleton(OrganizerEventCalendarSource::class);
         $this->app->singleton(OrganizerTaskCalendarSource::class);
+        $this->app->singleton(NoteReminderCalendarSource::class);
         $this->app->singleton(OrganizerAlertSource::class);
         $this->app->singleton(OrganizerSummaryWidget::class);
         $this->app->singleton(OrganizerHouseholdExporter::class);
@@ -36,6 +41,7 @@ final class OrganizerServiceProvider extends ServiceProvider
         $this->app->tag([
             OrganizerEventCalendarSource::class,
             OrganizerTaskCalendarSource::class,
+            NoteReminderCalendarSource::class,
         ], 'calendar.sources');
 
         $this->app->tag([OrganizerAlertSource::class], 'alert.sources');
@@ -57,14 +63,17 @@ final class OrganizerServiceProvider extends ServiceProvider
         Livewire::component('organizer.tasks.form', TaskForm::class);
         Livewire::component('organizer.notes.index', NotesIndex::class);
         Livewire::component('organizer.notes.editor', NoteEditor::class);
+        Livewire::component('organizer.notes.media-attachments', NoteMediaAttachments::class);
         Livewire::component('organizer.shopping.index', ShoppingIndex::class);
         Livewire::component('organizer.shopping.show', ShoppingShow::class);
         Livewire::component('organizer.calendar.index', CalendarIndex::class);
+        Livewire::component('organizer.calendar.event-form', CalendarEventForm::class);
         Livewire::component('organizer.reminders.index', RemindersIndex::class);
 
         if ($this->app->runningInConsole()) {
             $this->commands([
                 RollRecurringTasksCommand::class,
+                RollNoteRemindersCommand::class,
             ]);
         }
     }

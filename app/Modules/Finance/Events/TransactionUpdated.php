@@ -16,6 +16,8 @@ final class TransactionUpdated
         public string $transactionId,
         public ?string $oldAccountId = null,
         public ?string $oldToAccountId = null,
+        public ?string $oldPlannedItemId = null,
+        public ?string $oldCategoryId = null,
     ) {
     }
 }

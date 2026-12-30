@@ -22,12 +22,15 @@ use App\Modules\Finance\DTO\ExpenseData;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 #[Layout('layouts.app')]
 final class Form extends Component
 {
+    #[Locked]
     public ?string $assetId = null;
 
     // Fields
@@ -44,6 +47,7 @@ final class Form extends Component
     public string $status = 'active';
     public ?string $meter_unit = null;
     public ?int $initial_meter = null;
+    public bool $hasMeterReadings = false;
     public bool $is_favorite = false;
     public string $notes = '';
 
@@ -80,6 +84,7 @@ final class Form extends Component
             $this->status = $existing->status->value;
             $this->meter_unit = $existing->meter_unit?->value;
             $this->initial_meter = $existing->current_meter;
+            $this->hasMeterReadings = $existing->meterReadings()->exists();
             $this->is_favorite = $existing->is_favorite;
             $this->notes = $existing->notes ?? '';
         } else {
@@ -93,16 +98,29 @@ final class Form extends Component
 
     public function updatedCategoryId(string $categoryId): void
     {
-        $cat = AssetCategory::find($categoryId);
-        if ($cat) {
-            if ($cat->is_vehicle) {
-                $this->meter_unit = $cat->meter_unit->value ?? 'km';
-            }
+        $household = app(HouseholdContext::class)->currentOrNull();
+        $cat = AssetCategory::where('household_id', $household?->id)->find($categoryId);
+        if (! $cat) {
+            return;
+        }
 
-            // Load templates from config
-            if (! $this->assetId && $cat->system_key) {
+        if ($cat->meter_unit !== null || $cat->is_vehicle) {
+            $this->meter_unit = $cat->meter_unit !== null ? $cat->meter_unit->value : MeterUnit::Km->value;
+        } else {
+            $this->meter_unit = null;
+            if (! $this->hasMeterReadings) {
+                $this->initial_meter = null;
+            }
+            if (! $this->assetId) {
+                $this->plate_number = '';
+            }
+        }
+
+        // Reset & reload templates from config when creating a new asset
+        if (! $this->assetId) {
+            $this->selected_templates = [];
+            if ($cat->system_key) {
                 $templates = config("asset_templates.{$cat->system_key}", []);
-                $this->selected_templates = [];
                 foreach ($templates as $idx => $t) {
                     $this->selected_templates[$idx] = true;
                 }
@@ -110,10 +128,24 @@ final class Form extends Component
         }
     }
 
+    public function updatedMeterUnit(?string $unit): void
+    {
+        if ($unit === null || $unit === '') {
+            $this->meter_unit = null;
+            if (! $this->hasMeterReadings) {
+                $this->initial_meter = null;
+            }
+        }
+    }
+
     public function updatedWarrantyMonths(?int $months): void
     {
         if ($months && $months > 0) {
-            $base = $this->purchase_date ? CarbonImmutable::parse($this->purchase_date) : CarbonImmutable::today();
+            $household = app(HouseholdContext::class)->currentOrNull();
+            $today = CarbonImmutable::parse(
+                CarbonImmutable::now($household?->timezone ?: 'Asia/Jakarta')->toDateString()
+            )->startOfDay();
+            $base = $this->purchase_date ? CarbonImmutable::parse($this->purchase_date) : $today;
             $this->warranty_until_date = $base->addMonthsNoOverflow($months)->toDateString();
         }
     }
@@ -125,10 +157,16 @@ final class Form extends Component
             return null;
         }
 
+        $this->location_id = $this->location_id !== '' ? $this->location_id : null;
+        $this->meter_unit = $this->meter_unit !== '' ? $this->meter_unit : null;
+        $this->purchase_date = $this->purchase_date !== '' ? $this->purchase_date : null;
+        $this->warranty_until_date = $this->warranty_until_date !== '' ? $this->warranty_until_date : null;
+        $this->account_id = $this->account_id !== '' ? $this->account_id : null;
+
         $this->validate([
             'name' => 'required|string|max:100',
-            'category_id' => 'required|exists:ast_categories,id',
-            'location_id' => 'nullable|exists:ast_locations,id',
+            'category_id' => ['required', Rule::exists('ast_categories', 'id')->where('household_id', $household->id)],
+            'location_id' => ['nullable', Rule::exists('ast_locations', 'id')->where('household_id', $household->id)],
             'brand' => 'nullable|string|max:60',
             'model' => 'nullable|string|max:60',
             'serial_number' => 'nullable|string|max:80',
@@ -136,20 +174,30 @@ final class Form extends Component
             'purchase_date' => 'nullable|date',
             'purchase_price' => 'nullable|integer|min:0',
             'purchased_from' => 'nullable|string|max:100',
+            'status' => ['required', Rule::enum(AssetStatus::class)],
+            'meter_unit' => ['nullable', Rule::enum(MeterUnit::class)],
+            'initial_meter' => 'nullable|integer|min:0',
+            'warranty_until_date' => 'nullable|date',
+            'account_id' => ['nullable', Rule::exists('fin_accounts', 'id')->where('household_id', $household->id)],
             'notes' => 'nullable|string',
         ]);
 
-        $cat = AssetCategory::find($this->category_id);
+        $cat = AssetCategory::where('household_id', $household->id)->find($this->category_id);
         $plate = $this->plate_number !== '' ? strtoupper(trim(preg_replace('/\s+/', ' ', $this->plate_number) ?? '')) : null;
 
         $createdAsset = DB::transaction(function () use ($household, $cat, $plate, $financeGateway, $updateMeter) {
             $user = auth()->user();
+            $tz = $household->timezone ?: 'Asia/Jakarta';
+            $today = CarbonImmutable::parse(CarbonImmutable::now($tz)->toDateString())->startOfDay();
 
             $pDate = $this->purchase_date ? CarbonImmutable::parse($this->purchase_date) : null;
 
             if ($this->assetId) {
                 $asset = Asset::where('household_id', $household->id)->findOrFail($this->assetId);
-                $asset->update([
+                $hasExistingReadings = $asset->meterReadings()->exists();
+                $meterUnitEnum = $this->meter_unit ? MeterUnit::from($this->meter_unit) : null;
+
+                $updatePayload = [
                     'name' => $this->name,
                     'category_id' => $this->category_id,
                     'location_id' => $this->location_id ?: null,
@@ -161,15 +209,42 @@ final class Form extends Component
                     'purchase_price' => $this->purchase_price,
                     'purchased_from' => $this->purchased_from ?: null,
                     'status' => AssetStatus::from($this->status),
-                    'meter_unit' => $this->meter_unit ? MeterUnit::from($this->meter_unit) : null,
+                    'meter_unit' => $meterUnitEnum,
                     'is_favorite' => $this->is_favorite,
                     'notes' => $this->notes ?: null,
-                ]);
+                ];
+
+                // Only adjust baseline current_meter if no meter history readings exist yet
+                if (! $hasExistingReadings) {
+                    if ($meterUnitEnum === null) {
+                        $updatePayload['current_meter'] = null;
+                        $updatePayload['meter_updated_on'] = null;
+                    } elseif ($this->initial_meter !== null && $this->initial_meter !== $asset->current_meter) {
+                        $updatePayload['current_meter'] = $this->initial_meter;
+                        $updatePayload['meter_updated_on'] = $pDate ?? $today;
+                    }
+                }
+
+                $asset->update($updatePayload);
+
+                if (! $hasExistingReadings && $meterUnitEnum !== null && $this->initial_meter !== null && $this->initial_meter > 0) {
+                    $updateMeter->handle(
+                        asset: $asset,
+                        rawReading: $this->initial_meter,
+                        readOn: $pDate ?? $today,
+                        isReset: false,
+                        source: 'manual',
+                        actor: $user,
+                    );
+                }
 
                 return $asset;
             }
 
             // Create new asset
+            $meterUnitEnum = $this->meter_unit ? MeterUnit::from($this->meter_unit) : null;
+            $initialMeterVal = $meterUnitEnum !== null ? $this->initial_meter : null;
+
             $asset = Asset::create([
                 'household_id' => $household->id,
                 'name' => $this->name,
@@ -183,20 +258,20 @@ final class Form extends Component
                 'purchase_price' => $this->purchase_price,
                 'purchased_from' => $this->purchased_from ?: null,
                 'status' => AssetStatus::from($this->status),
-                'meter_unit' => $this->meter_unit ? MeterUnit::from($this->meter_unit) : null,
-                'current_meter' => $this->initial_meter,
-                'meter_updated_on' => $this->initial_meter !== null ? ($pDate ?? CarbonImmutable::today()) : null,
+                'meter_unit' => $meterUnitEnum,
+                'current_meter' => $initialMeterVal,
+                'meter_updated_on' => $initialMeterVal !== null ? ($pDate ?? $today) : null,
                 'is_favorite' => $this->is_favorite,
                 'notes' => $this->notes ?: null,
                 'created_by' => $user?->id,
             ]);
 
             // If initial meter is set, write to meter readings
-            if ($this->initial_meter !== null && $this->initial_meter > 0) {
+            if ($initialMeterVal !== null && $initialMeterVal > 0) {
                 $updateMeter->handle(
                     asset: $asset,
-                    rawReading: $this->initial_meter,
-                    readOn: $pDate ?? CarbonImmutable::today(),
+                    rawReading: $initialMeterVal,
+                    readOn: $pDate ?? $today,
                     isReset: false,
                     source: 'manual',
                     actor: $user,
@@ -229,7 +304,7 @@ final class Form extends Component
                         accountId: $this->account_id,
                         categoryId: $catId,
                         amount: $this->purchase_price,
-                        occurredOn: $pDate ?? CarbonImmutable::today(),
+                        occurredOn: $pDate ?? $today,
                         note: 'Pembelian aset: ' . $asset->name,
                         sourceType: 'ast_asset',
                         sourceId: $asset->id,
@@ -260,7 +335,7 @@ final class Form extends Component
                             'created_by' => $user?->id,
                         ]);
 
-                        $plan->next_due_on = $plan->calculateNextDueDate($pDate ?? CarbonImmutable::today());
+                        $plan->next_due_on = $plan->calculateNextDueDate($pDate ?? $today, $tz);
                         $plan->next_due_meter = $plan->calculateNextDueMeter($asset->current_meter ?? 0);
                         $plan->save();
                     }

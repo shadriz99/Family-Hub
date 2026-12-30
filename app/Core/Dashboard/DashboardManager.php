@@ -55,6 +55,40 @@ final class DashboardManager
     }
 
     /**
+     * Fetches days 0..+8 in a single aggregator pass and partitions items into
+     * todayAndTomorrow and upcomingWeek (max 7 items).
+     *
+     * @return array{todayAndTomorrow: array<int, CalendarItem>, upcomingWeek: array<int, CalendarItem>}
+     */
+    public function calendarBuckets(Household $household, ?CarbonImmutable $now = null): array
+    {
+        $timezone = $household->timezone ?? 'Asia/Jakarta';
+        $nowLocal = ($now ?? CarbonImmutable::now('UTC'))->setTimezone($timezone);
+
+        $start = $nowLocal->startOfDay()->setTimezone('UTC');
+        $tomorrowEndLocal = $nowLocal->addDay()->endOfDay();
+        $end = $nowLocal->addDays(8)->endOfDay()->setTimezone('UTC');
+
+        $items = $this->calendarAggregator->between($household, $start, $end);
+        $todayAndTomorrow = [];
+        $upcomingWeek = [];
+
+        foreach ($items as $item) {
+            $itemStartLocal = $item->start->setTimezone($timezone);
+            if ($itemStartLocal->lessThanOrEqualTo($tomorrowEndLocal)) {
+                $todayAndTomorrow[] = $item;
+            } elseif (count($upcomingWeek) < 7) {
+                $upcomingWeek[] = $item;
+            }
+        }
+
+        return [
+            'todayAndTomorrow' => $todayAndTomorrow,
+            'upcomingWeek' => $upcomingWeek,
+        ];
+    }
+
+    /**
      * Returns calendar items for today and tomorrow in household timezone.
      *
      * @return array<int, CalendarItem>

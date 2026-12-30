@@ -14,6 +14,7 @@ use App\Modules\Finance\Models\Loan;
 use App\Modules\Finance\Models\PlannedItem;
 use App\Modules\Finance\Models\RecurringBill;
 use App\Modules\Finance\Models\Transaction;
+use App\Modules\Finance\Models\TransactionSplit;
 
 final class FinanceHouseholdExporter implements HouseholdExporter
 {
@@ -59,6 +60,7 @@ final class FinanceHouseholdExporter implements HouseholdExporter
 
         $transactions = Transaction::query()
             ->where('household_id', $household->id)
+            ->with('splits')
             ->get()
             ->map(fn (Transaction $t) => [
                 'id' => $t->id,
@@ -73,6 +75,12 @@ final class FinanceHouseholdExporter implements HouseholdExporter
                 'planned_item_id' => $t->planned_item_id,
                 'allocation' => $t->allocation?->value,
                 'allocation_detail' => $t->allocation_detail,
+                'splits' => $t->splits->map(static fn (TransactionSplit $s): array => [
+                    'id' => $s->id,
+                    'category_id' => $s->category_id,
+                    'amount' => $s->amount,
+                    'notes' => $s->notes,
+                ])->values()->all(),
                 'created_at' => $t->created_at?->toIso8601String(),
             ]);
 

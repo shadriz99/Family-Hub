@@ -6,9 +6,9 @@ namespace App\Modules\Finance\Actions;
 
 use App\Core\Models\Household;
 use App\Models\User;
-use App\Modules\Finance\Enums\TransactionType;
 use App\Modules\Finance\Models\Account;
 use App\Modules\Finance\Models\Transaction;
+use App\Modules\Finance\Services\AccountBalanceService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
@@ -16,6 +16,7 @@ final class ReconcileAccounts
 {
     public function __construct(
         private readonly AdjustAccountBalance $adjustAction,
+        private readonly AccountBalanceService $balanceService,
     ) {
     }
 
@@ -95,33 +96,6 @@ final class ReconcileAccounts
 
     private function calculateBalanceAsOfDate(Account $account, CarbonImmutable $date): int
     {
-        $opening = $account->opening_balance;
-        $dateStr = $date->toDateString();
-
-        $income = (int) Transaction::query()
-            ->where('account_id', $account->id)
-            ->where('type', TransactionType::Income)
-            ->where('occurred_on', '<=', $dateStr)
-            ->sum('amount');
-
-        $expense = (int) Transaction::query()
-            ->where('account_id', $account->id)
-            ->where('type', TransactionType::Expense)
-            ->where('occurred_on', '<=', $dateStr)
-            ->sum('amount');
-
-        $transferOut = (int) Transaction::query()
-            ->where('account_id', $account->id)
-            ->where('type', TransactionType::Transfer)
-            ->where('occurred_on', '<=', $dateStr)
-            ->sum('amount');
-
-        $transferIn = (int) Transaction::query()
-            ->where('to_account_id', $account->id)
-            ->where('type', TransactionType::Transfer)
-            ->where('occurred_on', '<=', $dateStr)
-            ->sum('amount');
-
-        return $opening + $income - $expense - $transferOut + $transferIn;
+        return $this->balanceService->getBalanceAsOf($account, $date);
     }
 }

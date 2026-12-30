@@ -72,6 +72,20 @@
                 <dt class="text-[#637067] dark:text-[#637067]">Rencana Pengeluaran (Finance)</dt>
                 <dd class="text-[#263c32] dark:text-[#f3f1e8] mt-0.5">{{ $doc->add_to_finance_plan ? 'Aktif terhubung ke PlannedItem' : 'Tidak aktif' }}</dd>
             </div>
+            <div>
+                <dt class="text-[#637067] dark:text-[#637067]">Pengingat Kedaluwarsa</dt>
+                <dd class="text-[#263c32] dark:text-[#f3f1e8] mt-0.5">H-{{ $remindLeadDays }} hari sebelum kedaluwarsa</dd>
+            </div>
+            @if($financeEnabled && $transactionId)
+                <div>
+                    <dt class="text-[#637067] dark:text-[#637067]">Transaksi Pembayaran</dt>
+                    <dd class="mt-0.5">
+                        <a href="{{ route('finance.transactions.show', $transactionId) }}" class="font-semibold text-[#28543e] hover:underline dark:text-[#bad6ae]">
+                            Lihat Transaksi Finance →
+                        </a>
+                    </dd>
+                </div>
+            @endif
         </dl>
 
         @if($doc->notes)
@@ -81,6 +95,12 @@
             </div>
         @endif
     </div>
+
+    <livewire:asset.media-attachments
+        model-type="document"
+        :model-id="$doc->id"
+        title="Scan & File Dokumen"
+        description="Unggah scan STNK, BPKB, polis asuransi, atau kartu garansi (JPG/PNG/WEBP/PDF, maks 10 MB)." />
 
     {{-- Renew Modal (US-AST-03 AC3) --}}
     @if($showRenewModal)

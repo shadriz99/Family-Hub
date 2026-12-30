@@ -4,81 +4,49 @@ declare(strict_types=1);
 
 namespace App\Modules\Organizer\Http\Controllers;
 
-use App\Core\Calendar\CalendarAggregator;
-use App\Core\Calendar\CalendarItem;
 use App\Core\Support\HouseholdContext;
+use App\Modules\Organizer\Services\CalendarIcsBuilder;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Str;
-use Spatie\IcalendarGenerator\Components\Calendar;
-use Spatie\IcalendarGenerator\Components\Event as ICalEvent;
-use Spatie\IcalendarGenerator\Components\Timezone;
 
 final class CalendarExportController extends Controller
 {
-    public function __invoke(Request $request, CalendarAggregator $aggregator, HouseholdContext $context): Response
+    public function __invoke(Request $request, CalendarIcsBuilder $builder, HouseholdContext $context): Response
     {
         $household = $context->current();
+        $timezoneName = $household->timezone ?: 'Asia/Jakarta';
+        $now = CarbonImmutable::now($timezoneName);
 
-        $fromStr = $request->query('from', CarbonImmutable::now()->toDateString());
-        $toStr = $request->query('to', CarbonImmutable::now()->addMonths(3)->toDateString());
+        $fromStr = $request->query('from', $now->toDateString());
+        $toStr = $request->query('to', $now->addMonths(3)->toDateString());
 
-        $from = CarbonImmutable::parse((string) $fromStr)->startOfDay();
-        $to = CarbonImmutable::parse((string) $toStr)->endOfDay();
+        $from = CarbonImmutable::parse((string) $fromStr, $timezoneName)->startOfDay();
+        $to = CarbonImmutable::parse((string) $toStr, $timezoneName)->endOfDay();
 
-        // Enforce max 400 days limit per BR-ORG-040
-        if ($from->diffInDays($to) > 400) {
+        // Guard against inverted ranges (to < from) and enforce max 400 days limit per BR-ORG-040
+        if ($to->lessThan($from)) {
+            $to = $from->endOfDay();
+        } elseif ($from->diffInDays($to) > 400) {
             $to = $from->addDays(400)->endOfDay();
         }
 
-        $sources = $request->has('sources') ? (array) $request->query('sources') : null;
+        /** @var list<string>|null $sources */
+        $sources = $request->has('sources')
+            ? array_values(array_filter(array_map(static fn (mixed $v): string => (string) $v, (array) $request->query('sources'))))
+            : null;
         $hideAmounts = $request->boolean('hide_amounts', true);
-        $memberId = $request->query('member');
+        $memberParam = $request->query('member');
+        $memberId = is_string($memberParam) && $memberParam !== '' ? $memberParam : null;
 
-        $items = collect($aggregator->between($household, $from, $to, $sources));
-
-        if ($memberId) {
-            $items = $items->filter(fn (CalendarItem $i) => $i->memberId === null || $i->memberId === $memberId);
-        }
-
-        // Limit to 5000 items (BR-ORG-040)
-        $items = $items->take(5000);
-
-        $timezoneName = $household->timezone ?: 'Asia/Jakarta';
-        $calendar = Calendar::create("Family Hub - {$household->name}")
-            ->timezone(Timezone::create($timezoneName));
-
-        foreach ($items as $item) {
-            $title = $item->title;
-            if ($hideAmounts) {
-                // Remove nominal like (Rp 1.500.000) or Rp 50.000
-                $title = (string) preg_replace('/\s*\(?Rp\s*[\d\.,]+\)?/i', '', $title);
-            }
-
-            $event = ICalEvent::create($title)
-                ->uniqueIdentifier($item->uid);
-
-            if ($item->allDay) {
-                $event->startsAt($item->start->toDateTime(), false)
-                    ->fullDay();
-            } else {
-                $event->startsAt($item->start->toDateTime(), true)
-                    ->endsAt($item->end ? $item->end->toDateTime() : $item->start->addHour()->toDateTime(), true);
-            }
-
-            if ($item->description) {
-                $event->description($item->description);
-            }
-
-            $calendar->event($event);
-        }
+        $ics = $builder->build($household, $from, $to, $sources, $hideAmounts, $memberId);
 
         $slug = Str::slug($household->name);
         $filename = "familyhub-{$slug}-{$from->toDateString()}-{$to->toDateString()}.ics";
 
-        return response($calendar->get(), 200, [
+        return response($ics, 200, [
             'Content-Type' => 'text/calendar; charset=utf-8',
             'Content-Disposition' => "attachment; filename=\"{$filename}\"",
         ]);

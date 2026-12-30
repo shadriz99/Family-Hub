@@ -35,6 +35,22 @@
         <a href="{{ route('assets.vendors') }}" class="rounded-lg bg-[#28543e]/10 px-3.5 py-1.5 text-sm font-semibold text-[#28543e] dark:bg-[#bad6ae]/15 dark:text-[#bad6ae]">
             <x-heroicon-o-user class="mr-1 inline-block size-4 align-text-bottom" /> Vendor / Teknisi ({{ $totalCount }})
         </a>
+        <a href="{{ route('assets.locations') }}" class="rounded-lg px-3.5 py-1.5 text-sm font-medium text-[#637067] hover:bg-current/5 dark:text-[#637067]">
+            <x-heroicon-o-map-pin class="mr-1 inline-block size-4 align-text-bottom" /> Lokasi
+        </a>
+        <a href="{{ route('assets.categories') }}" class="rounded-lg px-3.5 py-1.5 text-sm font-medium text-[#637067] hover:bg-current/5 dark:text-[#637067]">
+            <x-heroicon-o-tag class="mr-1 inline-block size-4 align-text-bottom" /> Kategori
+        </a>
+    </div>
+
+    {{-- Live Search Bar --}}
+    <div class="mb-6 rounded-2xl border border-current/10 bg-[#fffefa] p-4 shadow-xs dark:bg-[#1f2c25]">
+        <input
+            wire:model.live.debounce.300ms="search"
+            type="search"
+            placeholder="Cari nama vendor, nomor telepon/WA, keahlian servis, atau catatan..."
+            class="w-full rounded-xl border border-current/10 bg-current/5 px-3.5 py-2 text-sm text-[#263c32] placeholder:text-[#637067] focus:border-[#28543e] focus:bg-[#fffefa] focus:outline-hidden dark:bg-current/5 dark:text-[#f3f1e8] dark:focus:border-[#bad6ae]"
+        />
     </div>
 
     @if($vendors->isEmpty())

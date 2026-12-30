@@ -29,7 +29,7 @@ final class PeriodResolver
 
         foreach ($history as $row) {
             $effective = $this->date($row['effective_on']);
-            $endsOn = isset($row['ends_on']) && $row['ends_on'] !== null ? $this->date($row['ends_on']) : null;
+            $endsOn = isset($row['ends_on']) ? $this->date($row['ends_on']) : null;
             $previous = $this->settings === [] ? null : $this->settings[array_key_last($this->settings)];
 
             if ($row['start_day'] < 1 || $row['start_day'] > 28) {
@@ -69,9 +69,13 @@ final class PeriodResolver
      */
     public static function for(Household $household): self
     {
-        $history = $household->financePeriodSettings()
-            ->withoutGlobalScope(HouseholdScope::class)
-            ->get()
+        $settings = $household->relationLoaded('financePeriodSettings')
+            ? $household->financePeriodSettings->sortBy('effective_on')->values()
+            : $household->financePeriodSettings()
+                ->withoutGlobalScope(HouseholdScope::class)
+                ->get();
+
+        $history = $settings
             ->map(static fn (HouseholdFinancePeriodSetting $setting): array => [
                 'effective_on' => $setting->effective_on->toDateString(),
                 'start_day' => $setting->start_day,
@@ -124,6 +128,10 @@ final class PeriodResolver
 
         if ($index > 0 && $start < $setting['effective_on']) {
             $start = $setting['effective_on'];
+        }
+
+        if ($setting['ends_on'] !== null && $start <= $setting['ends_on']) {
+            $start = $setting['ends_on']->addDay();
         }
 
         $next = $start->startOfMonth()->day($setting['start_day']);

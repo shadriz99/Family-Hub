@@ -6,13 +6,16 @@ namespace App\Modules\Finance\Services;
 
 use App\Core\Support\Money;
 use Carbon\CarbonImmutable;
+use Symfony\Component\Process\Process;
 use Throwable;
 
 class ReceiptOcrService
 {
+    private const OCR_TIMEOUT_SECONDS = 15;
+
     /**
-     * Parses a local receipt image or plain text and suggests merchant, date, and total amount.
-     * Guaranteed local execution without any external network transmission.
+     * Parses a local receipt image path or plain text (backwards-compatible entry point).
+     * Prefer calling scanFile() for files or extractFromText() for text directly.
      *
      * @return array{
      *     payee: string|null,
@@ -24,24 +27,44 @@ class ReceiptOcrService
      */
     public function scan(string $filePathOrText): array
     {
-        $rawText = '';
+        if ($filePathOrText !== '' && ! str_contains($filePathOrText, "\0") && is_file($filePathOrText)) {
+            return $this->scanFile($filePathOrText);
+        }
 
-        if (file_exists($filePathOrText)) {
-            $preparedPath = $this->prepareImageForOcr($filePathOrText);
-            $fileToScan = $preparedPath;
+        return $this->extractFromText($filePathOrText);
+    }
 
-            // Check if tesseract OCR binary exists
-            $tesseractBin = trim((string) @shell_exec('which tesseract 2>/dev/null'));
-            if ($tesseractBin !== '') {
-                $escaped = escapeshellarg($fileToScan);
+    /**
+     * Runs local Tesseract OCR on a receipt image file and parses merchant, date, and total amount.
+     * Guaranteed local execution without any external network transmission.
+     *
+     * @return array{
+     *     payee: string|null,
+     *     occurred_on: CarbonImmutable|null,
+     *     amount: int|null,
+     *     confidence: float,
+     *     raw_text: string|null,
+     * }
+     */
+    public function scanFile(string $path): array
+    {
+        if ($path === '' || str_contains($path, "\0") || ! is_file($path)) {
+            return $this->extractFromText('');
+        }
 
+        $preparedPath = $this->prepareImageForOcr($path);
+
+        try {
+            $tesseractBin = $this->findTesseractBinary();
+
+            if ($tesseractBin !== null) {
                 // Priority 1: PSM 6 (single uniform block of text) - ideal for columnar receipts
-                $rawText = (string) @shell_exec("{$tesseractBin} {$escaped} stdout -l ind+eng --psm 6 2>/dev/null");
+                $rawText = $this->runTesseract($tesseractBin, $preparedPath, ['-l', 'ind+eng', '--psm', '6']);
                 $result = $this->extractFromText($rawText);
 
                 // Priority 2: Fallback to PSM 4 (single column variable sizes) if amount not detected
                 if ($result['amount'] === null) {
-                    $altText = (string) @shell_exec("{$tesseractBin} {$escaped} stdout -l ind+eng --psm 4 2>/dev/null");
+                    $altText = $this->runTesseract($tesseractBin, $preparedPath, ['-l', 'ind+eng', '--psm', '4']);
                     $altResult = $this->extractFromText($altText);
                     if ($altResult['amount'] !== null || $altResult['confidence'] > $result['confidence']) {
                         $rawText = $altText;
@@ -51,7 +74,7 @@ class ReceiptOcrService
 
                 // Priority 3: Fallback to default PSM if still not detected
                 if ($result['amount'] === null) {
-                    $defaultText = (string) @shell_exec("{$tesseractBin} {$escaped} stdout -l ind+eng 2>/dev/null");
+                    $defaultText = $this->runTesseract($tesseractBin, $preparedPath, ['-l', 'ind+eng']);
                     $defaultResult = $this->extractFromText($defaultText);
                     if ($defaultResult['amount'] !== null || $defaultResult['confidence'] > $result['confidence']) {
                         $rawText = $defaultText;
@@ -61,25 +84,55 @@ class ReceiptOcrService
 
                 // Priority 4: Default English only if ind+eng produced nothing
                 if (trim($rawText) === '') {
-                    $rawText = (string) @shell_exec("{$tesseractBin} {$escaped} stdout --psm 6 2>/dev/null");
+                    $rawText = $this->runTesseract($tesseractBin, $preparedPath, ['--psm', '6']);
                     $result = $this->extractFromText($rawText);
                 }
-            } else {
-                // If binary not present, inspect text in filename or metadata fallback
-                $rawText = basename($filePathOrText);
-                $result = $this->extractFromText($rawText);
+
+                return $result;
             }
 
-            if ($preparedPath !== $filePathOrText && file_exists($preparedPath)) {
+            // If binary not present, inspect text in filename or metadata fallback
+            return $this->extractFromText(basename($path));
+        } finally {
+            if ($preparedPath !== $path && is_file($preparedPath)) {
                 @unlink($preparedPath);
             }
-
-            return $result;
-        } else {
-            $rawText = $filePathOrText;
         }
+    }
 
-        return $this->extractFromText($rawText);
+    private function findTesseractBinary(): ?string
+    {
+        try {
+            $process = new Process(['which', 'tesseract']);
+            $process->setTimeout(5);
+            $process->run();
+
+            if (! $process->isSuccessful()) {
+                return null;
+            }
+
+            $bin = trim($process->getOutput());
+
+            return $bin !== '' ? $bin : null;
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * @param list<string> $extraArgs
+     */
+    private function runTesseract(string $binary, string $filePath, array $extraArgs = []): string
+    {
+        try {
+            $process = new Process([$binary, $filePath, 'stdout', ...$extraArgs]);
+            $process->setTimeout(self::OCR_TIMEOUT_SECONDS);
+            $process->run();
+
+            return $process->getOutput();
+        } catch (Throwable) {
+            return '';
+        }
     }
 
     /**
@@ -224,8 +277,8 @@ class ReceiptOcrService
             // First non-empty line with letters
             foreach ($lines as $line) {
                 $trimmed = trim($line);
-                if (strlen($trimmed) >= 3 && ! preg_match('/^[0-9\W]+$/', $trimmed)) {
-                    $payee = substr($trimmed, 0, 50);
+                if (mb_strlen($trimmed) >= 3 && ! preg_match('/^[0-9\W]+$/', $trimmed)) {
+                    $payee = mb_substr($trimmed, 0, 50);
                     break;
                 }
             }
@@ -233,25 +286,27 @@ class ReceiptOcrService
 
         // 2. Date detection (YYYY-MM-DD, DD/MM/YYYY, DD.MM.YYYY, DD-MM-YY, DD Month YYYY)
         if (preg_match('/(\b20\d{2}[-\/.]\d{1,2}[-\/.]\d{1,2}\b)/', $text, $matches)) {
-            try {
-                $date = CarbonImmutable::parse($matches[1]);
-            } catch (Throwable) {
-                // ignore
-            }
-        } elseif (preg_match('/(\b\d{1,2}[-\/.]\d{1,2}[-\/.](?:20)?\d{2}\b)/', $text, $matches)) {
-            try {
-                $parts = preg_split('/[-\/.]/', $matches[1]);
-                if ($parts && count($parts) === 3) {
-                    $day = (int) $parts[0];
-                    $month = (int) $parts[1];
-                    $year = (int) $parts[2];
-                    if ($year < 100) {
-                        $year += 2000;
-                    }
+            $parts = preg_split('/[-\/.]/', $matches[1]);
+            if ($parts && count($parts) === 3) {
+                $year = (int) $parts[0];
+                $month = (int) $parts[1];
+                $day = (int) $parts[2];
+                if (checkdate($month, $day, $year)) {
                     $date = CarbonImmutable::createFromDate($year, $month, $day);
                 }
-            } catch (Throwable) {
-                // ignore
+            }
+        } elseif (preg_match('/(\b\d{1,2}[-\/.]\d{1,2}[-\/.](?:20)?\d{2}\b)/', $text, $matches)) {
+            $parts = preg_split('/[-\/.]/', $matches[1]);
+            if ($parts && count($parts) === 3) {
+                $day = (int) $parts[0];
+                $month = (int) $parts[1];
+                $year = (int) $parts[2];
+                if ($year < 100) {
+                    $year += 2000;
+                }
+                if (checkdate($month, $day, $year)) {
+                    $date = CarbonImmutable::createFromDate($year, $month, $day);
+                }
             }
         } elseif (preg_match('/(\b\d{1,2})\s+([a-zA-Z]{3,9})\s+((?:20)?\d{2})\b/i', $text, $matches)) {
             $monthMap = [
@@ -276,10 +331,8 @@ class ReceiptOcrService
                 if ($year < 100) {
                     $year += 2000;
                 }
-                try {
+                if (checkdate($month, $day, $year)) {
                     $date = CarbonImmutable::createFromDate($year, $month, $day);
-                } catch (Throwable) {
-                    // ignore
                 }
             }
         }

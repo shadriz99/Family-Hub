@@ -10,21 +10,25 @@ use App\Modules\Finance\Actions\GenerateLoanInstallments;
 use App\Modules\Finance\Enums\CategoryType;
 use App\Modules\Finance\Enums\LoanDirection;
 use App\Modules\Finance\Enums\LoanFrequency;
+use App\Modules\Finance\Enums\PlannedSource;
 use App\Modules\Finance\Enums\TransactionType;
 use App\Modules\Finance\Events\TransactionRecorded;
 use App\Modules\Finance\Models\Account;
 use App\Modules\Finance\Models\Category;
 use App\Modules\Finance\Models\Loan;
+use App\Modules\Finance\Models\PlannedItem;
 use App\Modules\Finance\Models\Transaction;
 use App\Modules\Finance\Services\AccountBalanceService;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 final class Form extends Component
 {
+    #[Locked]
     public ?string $loanId = null;
 
     public string $direction = 'payable';
@@ -47,7 +51,7 @@ final class Form extends Component
     public function mount(HouseholdContext $context, ?string $id = null): void
     {
         $household = $context->current();
-        $this->first_due_date = now()->toDateString();
+        $this->first_due_date = CarbonImmutable::now($household->timezone ?: 'Asia/Jakarta')->toDateString();
 
         $defaultAccount = Account::query()
             ->where('household_id', $household->id)
@@ -79,6 +83,12 @@ final class Form extends Component
             $this->interest_note = $loan->interest_note;
             $this->remind_days_before = $loan->remind_days_before;
             $this->notes = $loan->notes;
+            $this->paid_before_count = PlannedItem::query()
+                ->where('household_id', $household->id)
+                ->where('source_type', PlannedSource::Loan)
+                ->where('source_id', $loan->id)
+                ->where('paid_before_tracking', true)
+                ->count();
         }
     }
 
@@ -105,6 +115,14 @@ final class Form extends Component
         }
     }
 
+    public function updatedFrequency(): void
+    {
+        if ($this->frequency === LoanFrequency::Once->value) {
+            $this->installment_count = 1;
+            $this->updatedInstallmentCount();
+        }
+    }
+
     public function updatedInstallmentCount(): void
     {
         try {
@@ -124,19 +142,37 @@ final class Form extends Component
 
         $this->validate([
             'direction' => ['required', Rule::enum(LoanDirection::class)],
+            'frequency' => ['required', Rule::enum(LoanFrequency::class)],
             'name' => ['required', 'string', 'max:80'],
             'counterparty' => ['required', 'string', 'max:100'],
             'principal' => ['required'],
             'installment_count' => ['required', 'integer', 'min:1', 'max:600'],
             'installment_amount' => ['required'],
             'first_due_date' => ['required', 'date'],
-            'account_id' => ['required', 'exists:fin_accounts,id'],
-            'category_id' => ['required', 'exists:fin_categories,id'],
+            'account_id' => [
+                'required',
+                Rule::exists('fin_accounts', 'id')->where('household_id', $household->id),
+            ],
+            'category_id' => [
+                'required',
+                Rule::exists('fin_categories', 'id')->where('household_id', $household->id),
+            ],
             'paid_before_count' => ['integer', 'min:0', "max:{$this->installment_count}"],
+            'remind_days_before' => ['integer', 'min:0', 'max:30'],
         ]);
 
         $principalAmount = Money::parse($this->principal);
         $instAmount = Money::parse($this->installment_amount);
+        if ($principalAmount <= 0) {
+            $this->addError('principal', 'Pokok pinjaman harus lebih besar dari 0.');
+
+            return;
+        }
+        if ($instAmount <= 0) {
+            $this->addError('installment_amount', 'Nominal cicilan harus lebih besar dari 0.');
+
+            return;
+        }
         $totalPay = $this->total_payable !== null && trim($this->total_payable) !== ''
             ? Money::parse($this->total_payable)
             : ($instAmount * $this->installment_count);
@@ -199,8 +235,12 @@ final class Form extends Component
                     $loan->disbursement_transaction_id = $tx->id;
                     $loan->save();
 
-                    $balanceService->bustCache($loan->account_id);
-                    TransactionRecorded::dispatch($tx->id);
+                    $accountId = (string) $loan->account_id;
+                    $txId = $tx->id;
+                    DB::afterCommit(function () use ($balanceService, $accountId, $txId): void {
+                        $balanceService->bustCache($accountId);
+                        TransactionRecorded::dispatch($txId);
+                    });
                 }
             }
 
@@ -236,21 +276,32 @@ final class Form extends Component
         $schedulePreview = [];
         try {
             $parsedInst = Money::parse($this->installment_amount);
+            $freqEnum = LoanFrequency::tryFrom($this->frequency) ?? LoanFrequency::Monthly;
+            $n = $freqEnum === LoanFrequency::Once ? 1 : $this->installment_count;
             $parsedTotal = $this->total_payable !== null && trim($this->total_payable) !== ''
                 ? Money::parse($this->total_payable)
-                : ($parsedInst * $this->installment_count);
+                : ($parsedInst * $n);
 
-            $n = $this->installment_count;
             if ($n >= 1 && $parsedInst > 0 && $this->first_due_date !== '') {
                 $lastInst = $parsedTotal - ($parsedInst * ($n - 1));
                 $firstDate = CarbonImmutable::parse($this->first_due_date);
                 $targetDay = $firstDate->day;
+                $previewLimit = $freqEnum === LoanFrequency::Once ? 1 : min(12, $n);
 
-                for ($k = 1; $k <= min(12, $n); $k++) {
+                for ($k = 1; $k <= $previewLimit; $k++) {
                     $amount = ($k === $n) ? $lastInst : $parsedInst;
-                    $date = $k === 1
-                        ? $firstDate
-                        : $firstDate->startOfMonth()->addMonthsNoOverflow($k - 1)->day(min($targetDay, $firstDate->startOfMonth()->addMonthsNoOverflow($k - 1)->daysInMonth));
+                    $step = $k - 1;
+                    $date = match ($freqEnum) {
+                        LoanFrequency::Weekly => $firstDate->addWeeks($step),
+                        LoanFrequency::Once => $firstDate,
+                        LoanFrequency::Monthly => $k === 1
+                            ? $firstDate
+                            : (static function () use ($firstDate, $targetDay, $step): CarbonImmutable {
+                                $monthTarget = $firstDate->startOfMonth()->addMonthsNoOverflow($step);
+
+                                return $monthTarget->day(min($targetDay, $monthTarget->daysInMonth));
+                            })(),
+                    };
 
                     $schedulePreview[] = [
                         'sequence' => $k,

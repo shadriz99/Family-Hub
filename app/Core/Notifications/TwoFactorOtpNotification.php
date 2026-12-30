@@ -28,7 +28,7 @@ final class TwoFactorOtpNotification extends Notification
     public function toMail(User $notifiable): MailMessage
     {
         return (new MailMessage())
-            ->subject("[Family Hub] Kode Verifikasi Masuk (OTP): {$this->otpCode}")
+            ->subject('[Family Hub] Kode Verifikasi Masuk (OTP)')
             ->greeting("Halo, {$notifiable->name}")
             ->line('Berikut adalah kode verifikasi (OTP) untuk masuk ke akun Family Hub Anda:')
             ->line("# **{$this->otpCode}**")

@@ -22,7 +22,7 @@
     </div>
 
     @if (session()->has('message'))
-        <div class="rounded-2xl bg-[#28543e] dark:bg-[#bad6ae]/10 p-4 text-xs sm:text-sm font-semibold text-[#28543e] dark:text-[#bad6ae]">
+        <div class="rounded-2xl bg-[#28543e]/10 dark:bg-[#bad6ae]/10 p-4 text-xs sm:text-sm font-semibold text-[#28543e] dark:text-[#bad6ae]">
             {{ session('message') }}
         </div>
     @endif
@@ -53,9 +53,23 @@
                             <x-money :amount="$bal" />
                         </div>
 
-                        @if($acc->type->value === 'credit_card' && $acc->credit_limit)
-                            <div class="mt-2 text-xs text-current/60">
-                                Limit: <x-money :amount="$acc->credit_limit" />
+                        @if($acc->type === \App\Modules\Finance\Enums\AccountType::CreditCard && $acc->credit_limit > 0)
+                            @php
+                                $ccUsed = $bal < 0 ? abs($bal) : 0;
+                                $ccUtilRaw = ($ccUsed / $acc->credit_limit) * 100;
+                                $ccUtilPct = min(100, round($ccUtilRaw, 1));
+                                $ccBarColor = $ccUtilRaw >= 80
+                                    ? 'bg-[#ad3f45] dark:bg-[#ffafb1]'
+                                    : ($ccUtilRaw >= 50 ? 'bg-amber-500' : 'bg-[#28543e] dark:bg-[#bad6ae]');
+                            @endphp
+                            <div class="mt-3 space-y-1.5">
+                                <div class="flex items-center justify-between text-[11px] font-semibold text-current/70">
+                                    <span>Terpakai: <x-money :amount="$ccUsed" /> / <x-money :amount="$acc->credit_limit" /></span>
+                                    <span class="{{ $ccUtilRaw >= 80 ? 'text-[#ad3f45] dark:text-[#ffafb1] font-bold' : '' }}">{{ round($ccUtilRaw, 1) }}%</span>
+                                </div>
+                                <div class="h-2 w-full overflow-hidden rounded-full bg-current/10">
+                                    <div class="h-full rounded-full transition-all {{ $ccBarColor }}" style="width: {{ $ccUtilPct }}%"></div>
+                                </div>
                             </div>
                         @endif
                     </div>
@@ -249,21 +263,33 @@
                 <div class="mt-4 space-y-4">
                     <div>
                         <label class="block text-xs font-bold text-current/70">Tanggal Rekonsiliasi</label>
-                        <input type="date" wire:model="reconcileDate"
+                        <input type="date" wire:model.live="reconcileDate"
                                class="mt-1 w-full rounded-xl border border-current/20 bg-transparent px-3 py-2 text-sm focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:outline-none" />
                     </div>
 
                     <div class="max-h-60 space-y-3 overflow-y-auto pr-1">
                         @foreach($activeAccounts as $item)
-                            @php $acc = $item['account']; @endphp
+                            @php
+                                $acc = $item['account'];
+                                $liveRow = $reconcileLive[$acc->id] ?? null;
+                                $asOfBalance = $liveRow !== null ? $liveRow['calculated'] : $item['balance'];
+                                $liveDiff = $liveRow['diff'] ?? null;
+                            @endphp
                             <div class="rounded-2xl border border-current/10 bg-current/5 p-3">
-                                <div class="flex items-center justify-between text-xs font-bold">
+                                <div class="flex flex-wrap items-center justify-between gap-1 text-xs font-bold">
                                     <span>{{ $acc->name }}</span>
-                                    <span class="text-current/60">Terhitung: <x-money :amount="$item['balance']" /></span>
+                                    <span class="text-current/60">
+                                        Terhitung per {{ $reconcileDate }}: <x-money :amount="$asOfBalance" />
+                                    </span>
                                 </div>
-                                <div class="mt-2">
-                                    <input type="text" wire:model="reconcileBalances.{{ $acc->id }}" placeholder="Saldo riil"
+                                <div class="mt-2 flex items-center gap-2">
+                                    <input type="text" wire:model.live.debounce.300ms="reconcileBalances.{{ $acc->id }}" placeholder="Saldo riil"
                                            class="w-full rounded-xl border border-current/20 bg-transparent px-3 py-1.5 text-xs font-semibold focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:outline-none" />
+                                    @if($liveDiff !== null)
+                                        <span class="shrink-0 rounded-lg px-2 py-1 text-[11px] font-bold {{ $liveDiff === 0 ? 'bg-current/10 text-current/60' : ($liveDiff > 0 ? 'bg-[#28543e]/10 dark:bg-[#bad6ae]/15 text-[#28543e] dark:text-[#bad6ae]' : 'bg-rose-500/10 text-[#ad3f45] dark:text-[#ffafb1]') }}">
+                                            {{ $liveDiff === 0 ? 'Cocok' : ($liveDiff > 0 ? '+' : '') }}@if($liveDiff !== 0)<x-money :amount="$liveDiff" />@endif
+                                        </span>
+                                    @endif
                                 </div>
                             </div>
                         @endforeach

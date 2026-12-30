@@ -44,9 +44,32 @@ final class Index extends Component
         $this->redirect("/organizer/shopping/{$list->id}", navigate: true);
     }
 
+    public function archiveList(string $listId): void
+    {
+        $household = app(HouseholdContext::class)->current();
+        $list = ShoppingList::query()
+            ->where('household_id', $household->id)
+            ->findOrFail($listId);
+        $list->status = ShoppingListStatus::Archived;
+        $list->save();
+    }
+
+    public function unarchiveList(string $listId): void
+    {
+        $household = app(HouseholdContext::class)->current();
+        $list = ShoppingList::query()
+            ->where('household_id', $household->id)
+            ->findOrFail($listId);
+        $list->status = ShoppingListStatus::Active;
+        $list->save();
+    }
+
     public function deleteList(string $listId): void
     {
-        $list = ShoppingList::query()->findOrFail($listId);
+        $household = app(HouseholdContext::class)->current();
+        $list = ShoppingList::query()
+            ->where('household_id', $household->id)
+            ->findOrFail($listId);
         $list->delete(); // Soft delete per BR-ORG-021
     }
 

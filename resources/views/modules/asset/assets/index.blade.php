@@ -16,24 +16,27 @@
     </div>
 
     {{-- Sub Navigation Tabs --}}
-    <div class="mb-6 flex gap-2 border-b border-current/10 pb-3 overflow-x-auto no-scrollbar sm:flex-wrap">
-        <a href="{{ route('assets.index') }}" class="shrink-0 rounded-lg bg-[#28543e]/10 px-3.5 py-1.5 text-sm font-semibold text-[#28543e] dark:bg-[#bad6ae]/15 dark:text-[#bad6ae]">
+    <div class="mb-6 flex gap-1.5 border-b border-current/10 pb-3 overflow-x-auto no-scrollbar">
+        <a href="{{ route('assets.index') }}" class="shrink-0 whitespace-nowrap rounded-lg bg-[#28543e]/10 px-3 py-1.5 text-xs sm:text-sm font-semibold text-[#28543e] dark:bg-[#bad6ae]/15 dark:text-[#bad6ae]">
             <x-heroicon-o-cube class="mr-1 inline-block size-4 align-text-bottom" /> Aset ({{ $totalCount }})
         </a>
-        <a href="{{ route('assets.maintenance') }}" class="shrink-0 rounded-lg px-3.5 py-1.5 text-sm font-medium text-[#637067] hover:bg-current/5 dark:text-[#637067]">
+        <a href="{{ route('assets.maintenance') }}" class="shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium text-[#637067] hover:bg-current/5 dark:text-[#b2beb2]">
             <x-heroicon-o-wrench class="mr-1 inline-block size-4 align-text-bottom" /> Perawatan
         </a>
-        <a href="{{ route('assets.documents') }}" class="shrink-0 rounded-lg px-3.5 py-1.5 text-sm font-medium text-[#637067] hover:bg-current/5 dark:text-[#637067]">
-            <x-heroicon-o-document-text class="mr-1 inline-block size-4 align-text-bottom" /> Dokumen & Pajak
+        <a href="{{ route('assets.documents') }}" class="shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium text-[#637067] hover:bg-current/5 dark:text-[#b2beb2]">
+            <x-heroicon-o-document-text class="mr-1 inline-block size-4 align-text-bottom" /> Dokumen
         </a>
-        <a href="{{ route('assets.issues') }}" class="shrink-0 rounded-lg px-3.5 py-1.5 text-sm font-medium text-[#637067] hover:bg-current/5 dark:text-[#637067]">
+        <a href="{{ route('assets.issues') }}" class="shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium text-[#637067] hover:bg-current/5 dark:text-[#b2beb2]">
             <x-heroicon-o-exclamation-circle class="mr-1 inline-block size-4 align-text-bottom" /> Kerusakan
         </a>
-        <a href="{{ route('assets.vendors') }}" class="shrink-0 rounded-lg px-3.5 py-1.5 text-sm font-medium text-[#637067] hover:bg-current/5 dark:text-[#637067]">
-            <x-heroicon-o-user class="mr-1 inline-block size-4 align-text-bottom" /> Vendor / Teknisi
+        <a href="{{ route('assets.vendors') }}" class="shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium text-[#637067] hover:bg-current/5 dark:text-[#b2beb2]">
+            <x-heroicon-o-user class="mr-1 inline-block size-4 align-text-bottom" /> Vendor
         </a>
-        <a href="{{ route('assets.locations') }}" class="shrink-0 rounded-lg px-3.5 py-1.5 text-sm font-medium text-[#637067] hover:bg-current/5 dark:text-[#637067]">
+        <a href="{{ route('assets.locations') }}" class="shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium text-[#637067] hover:bg-current/5 dark:text-[#b2beb2]">
             <x-heroicon-o-map-pin class="mr-1 inline-block size-4 align-text-bottom" /> Lokasi
+        </a>
+        <a href="{{ route('assets.categories') }}" class="shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium text-[#637067] hover:bg-current/5 dark:text-[#b2beb2]">
+            <x-heroicon-o-tag class="mr-1 inline-block size-4 align-text-bottom" /> Kategori
         </a>
     </div>
 
@@ -47,7 +50,7 @@
 
             {{-- Category Filter --}}
             <div>
-                <select wire:model.live="category" class="w-full rounded-xl border border-current/10 bg-current/5 px-3 py-2 text-sm text-[#263c32] focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:bg-[#fffefa] focus:outline-hidden dark:bg-current/5 dark:text-[#f3f1e8]">
+                <select wire:model.live="category" aria-label="Filter kategori aset" class="w-full rounded-xl border border-current/10 bg-current/5 px-3 py-2 text-sm text-[#263c32] focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:bg-[#fffefa] focus:outline-hidden dark:bg-current/5 dark:text-[#f3f1e8]">
                     <option value="">Semua Kategori</option>
                     @foreach($categories as $cat)
                         <option value="{{ $cat->id }}">{{ $cat->name }}</option>
@@ -57,7 +60,7 @@
 
             {{-- Location Filter --}}
             <div>
-                <select wire:model.live="location" class="w-full rounded-xl border border-current/10 bg-current/5 px-3 py-2 text-sm text-[#263c32] focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:bg-[#fffefa] focus:outline-hidden dark:bg-current/5 dark:text-[#f3f1e8]">
+                <select wire:model.live="location" aria-label="Filter lokasi aset" class="w-full rounded-xl border border-current/10 bg-current/5 px-3 py-2 text-sm text-[#263c32] focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:bg-[#fffefa] focus:outline-hidden dark:bg-current/5 dark:text-[#f3f1e8]">
                     <option value="">Semua Lokasi</option>
                     @foreach($locations as $loc)
                         <option value="{{ $loc->id }}">{{ $loc->name }}</option>
@@ -67,7 +70,7 @@
 
             {{-- Group By Switch --}}
             <div class="flex items-center gap-2">
-                <select wire:model.live="groupBy" class="w-full rounded-xl border border-current/10 bg-current/5 px-3 py-2 text-sm text-[#263c32] focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:bg-[#fffefa] focus:outline-hidden dark:bg-current/5 dark:text-[#f3f1e8]">
+                <select wire:model.live="groupBy" aria-label="Kelompokkan aset" class="w-full rounded-xl border border-current/10 bg-current/5 px-3 py-2 text-sm text-[#263c32] focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:bg-[#fffefa] focus:outline-hidden dark:bg-current/5 dark:text-[#f3f1e8]">
                     <option value="location">Grup: Lokasi</option>
                     <option value="category">Grup: Kategori</option>
                 </select>
@@ -149,7 +152,7 @@
 
                                     @if($asset->current_meter !== null)
                                         <div class="mt-2 text-xs text-[#637067]">
-                                            Meter: <strong class="text-[#263c32] dark:text-[#f3f1e8]">{{ number_format($asset->current_meter, 0, ',', '.') }} {{ $asset->meter_unit?->value ?? 'km' }}</strong>
+                                            Meter: <strong class="text-[#263c32] dark:text-[#f3f1e8]">{{ number_format($asset->current_meter, 0, ',', '.') }} {{ $asset->meter_unit?->label() ?? 'km' }}</strong>
                                         </div>
                                     @endif
                                 </div>
@@ -189,5 +192,9 @@
                 </div>
             @endforeach
         </div>
+    @endif
+
+    @if($hasMeteredAssets)
+        <livewire:asset.quick-meter-log :default-asset-id="$favoriteVehicle?->id" />
     @endif
 </div>

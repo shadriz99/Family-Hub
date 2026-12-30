@@ -31,6 +31,7 @@ Route::middleware(['auth', 'onboarded'])->prefix('finance')->name('finance.')->g
         // Transactions
         Route::get('/transactions', TransactionsIndex::class)->name('transactions.index');
         Route::get('/transactions/create', TransactionsForm::class)->name('transactions.create');
+        Route::get('/transactions/{id}/edit', TransactionsForm::class)->name('transactions.edit');
         Route::get('/transactions/{id}', TransactionsShow::class)->name('transactions.show');
 
         // Accounts

@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Asset\Models;
 
+use App\Core\Models\Household;
 use App\Core\Support\BelongsToHousehold;
+use App\Core\Support\HouseholdContext;
 use App\Models\User;
 use App\Modules\Asset\Enums\DocumentStatus;
 use App\Modules\Asset\Enums\DocumentType;
@@ -13,6 +15,8 @@ use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Spatie\MediaLibrary\HasMedia;
+use Spatie\MediaLibrary\InteractsWithMedia;
 
 /**
  * @property string $id
@@ -33,12 +37,14 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * @property CarbonImmutable|null $created_at
  * @property CarbonImmutable|null $updated_at
  * @property CarbonImmutable|null $deleted_at
+ * @property-read Household|null $household
  * @property-read Asset|null $asset
  */
-final class AssetDocument extends Model
+final class AssetDocument extends Model implements HasMedia
 {
     use BelongsToHousehold;
     use HasUlids;
+    use InteractsWithMedia;
     use SoftDeletes;
 
     protected $table = 'ast_documents';
@@ -82,6 +88,13 @@ final class AssetDocument extends Model
         ];
     }
 
+    public function registerMediaCollections(): void
+    {
+        $this->addMediaCollection('attachments')
+            ->useDisk('asset_media')
+            ->acceptsMimeTypes(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
+    }
+
     /**
      * @return BelongsTo<Asset, $this>
      */
@@ -99,9 +112,34 @@ final class AssetDocument extends Model
     }
 
     /**
-     * Derived status check (is it expired right now?).
+     * Resolve household timezone without triggering lazy-loading.
      */
-    public function isExpired(): bool
+    private function resolveTimezone(?string $timezone = null): string
+    {
+        if ($timezone !== null && $timezone !== '') {
+            return $timezone;
+        }
+
+        if ($this->relationLoaded('household')) {
+            /** @var Household|null $household */
+            $household = $this->getRelation('household');
+            if ($household !== null && $household->timezone !== '') {
+                return $household->timezone;
+            }
+        }
+
+        $current = app(HouseholdContext::class)->currentOrNull();
+        if ($current !== null && $current->timezone !== '') {
+            return $current->timezone;
+        }
+
+        return 'Asia/Jakarta';
+    }
+
+    /**
+     * Derived status check (is it expired right now in household timezone?).
+     */
+    public function isExpired(?string $timezone = null): bool
     {
         if ($this->status === DocumentStatus::Superseded) {
             return false;
@@ -111,6 +149,29 @@ final class AssetDocument extends Model
             return false;
         }
 
-        return $this->expires_on->isPast() && ! $this->expires_on->isToday();
+        $today = CarbonImmutable::now($this->resolveTimezone($timezone))->toDateString();
+
+        return $this->expires_on->toDateString() < $today;
+    }
+
+    /**
+     * Check whether the document expires within the given number of days (inclusive).
+     */
+    public function isExpiringSoon(int $days = 30, ?string $timezone = null): bool
+    {
+        if ($this->status === DocumentStatus::Superseded) {
+            return false;
+        }
+
+        if ($this->expires_on === null) {
+            return false;
+        }
+
+        $localNow = CarbonImmutable::now($this->resolveTimezone($timezone));
+        $today = $localNow->toDateString();
+        $limit = $localNow->addDays($days)->toDateString();
+        $expires = $this->expires_on->toDateString();
+
+        return $expires >= $today && $expires <= $limit;
     }
 }

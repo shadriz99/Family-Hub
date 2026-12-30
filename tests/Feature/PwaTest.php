@@ -48,7 +48,7 @@ it('verifies manifest.json exists and contains correct PWA configuration', funct
         ->and($content['display'])->toBe('standalone')
         ->and($content['theme_color'])->toBe('#28543e')
         ->and($content['background_color'])->toBe('#f6f4ee')
-        ->and($content['icons'])->toHaveCount(2);
+        ->and(count($content['icons']))->toBeGreaterThanOrEqual(4);
 });
 
 it('verifies sw.js exists with cache isolation and push event handlers', function (): void {
@@ -56,8 +56,8 @@ it('verifies sw.js exists with cache isolation and push event handlers', functio
     expect(file_exists($swPath))->toBeTrue();
 
     $content = (string) file_get_contents($swPath);
-    expect($content)->toContain('fh-static-v1')
-        ->and($content)->toContain('fh-dynamic-v1')
+    expect($content)->toContain('fh-static-v2')
+        ->and($content)->toContain('fh-dynamic-v2')
         ->and($content)->toContain('CLEAR_CACHE')
         ->and($content)->toContain('/offline.html')
         ->and($content)->toContain("addEventListener('push'");

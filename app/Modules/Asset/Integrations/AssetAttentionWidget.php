@@ -43,17 +43,19 @@ final class AssetAttentionWidget implements DashboardWidget
     {
         return app(HouseholdContext::class)->runInContext($household, function () use ($household): View|string {
             try {
-                $today = CarbonImmutable::today();
+                $tz = $household->timezone ?: 'Asia/Jakarta';
+                $today = CarbonImmutable::parse(CarbonImmutable::now($tz)->toDateString())->startOfDay();
                 $in30Days = $today->addDays(30);
 
                 $plans = MaintenancePlan::query()
+                    ->with('asset')
                     ->where('household_id', $household->id)
                     ->where('is_active', true)
                     ->get();
 
                 $overdueOrSoonCount = 0;
                 foreach ($plans as $plan) {
-                    $status = $plan->computedStatus($today);
+                    $status = $plan->computedStatus($today, $plan->asset?->current_meter, $tz);
                     if (in_array($status, [PlanStatus::Overdue, PlanStatus::Due, PlanStatus::Soon], true)) {
                         $overdueOrSoonCount++;
                     }

@@ -46,17 +46,36 @@
             <div class="bg-[#fffefa] dark:bg-[#1f2c25] p-5 rounded-2xl shadow-sm border border-current/10 hover:border-current/25 transition flex flex-col justify-between">
                 <div>
                     <div class="flex items-start justify-between gap-2">
-                        <span class="px-2 py-0.5 text-xs font-semibold rounded-md {{ $list->status->value === 'active' ? 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300' : 'bg-[#28543e]/15 text-[#28543e] dark:bg-[#bad6ae]/15 dark:text-[#bad6ae]' }}">
+                        <span class="px-2 py-0.5 text-xs font-semibold rounded-md {{ $list->status->value === 'active' ? 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300' : ($list->status->value === 'archived' ? 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300' : 'bg-[#28543e]/15 text-[#28543e] dark:bg-[#bad6ae]/15 dark:text-[#bad6ae]') }}">
                             {{ $list->status->label() }}
                         </span>
-                        <button type="button"
-                            wire:click="deleteList('{{ $list->id }}')"
-                            wire:confirm="Yakin ingin menghapus daftar belanja ini?"
-                            aria-label="Hapus daftar belanja {{ $list->name }}"
-                            title="Hapus daftar"
-                            class="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[#637067] hover:bg-rose-500/10 hover:text-rose-500 transition-colors">
-                            <x-heroicon-o-trash class="size-4" />
-                        </button>
+                        <div class="flex items-center gap-0.5">
+                            @if ($list->status->value === 'active')
+                                <button type="button"
+                                    wire:click="archiveList('{{ $list->id }}')"
+                                    aria-label="Arsipkan daftar belanja {{ $list->name }}"
+                                    title="Arsipkan daftar"
+                                    class="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[#637067] hover:bg-amber-500/10 hover:text-[#87571f] transition-colors">
+                                    <x-heroicon-o-archive-box class="size-4" />
+                                </button>
+                            @elseif ($list->status->value === 'archived')
+                                <button type="button"
+                                    wire:click="unarchiveList('{{ $list->id }}')"
+                                    aria-label="Aktifkan kembali daftar belanja {{ $list->name }}"
+                                    title="Aktifkan kembali"
+                                    class="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[#637067] hover:bg-[#28543e]/10 hover:text-[#28543e] dark:hover:text-[#bad6ae] transition-colors">
+                                    <x-heroicon-o-arrow-up-tray class="size-4" />
+                                </button>
+                            @endif
+                            <button type="button"
+                                wire:click="deleteList('{{ $list->id }}')"
+                                wire:confirm="Yakin ingin menghapus daftar belanja ini?"
+                                aria-label="Hapus daftar belanja {{ $list->name }}"
+                                title="Hapus daftar"
+                                class="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[#637067] hover:bg-rose-500/10 hover:text-rose-500 transition-colors">
+                                <x-heroicon-o-trash class="size-4" />
+                            </button>
+                        </div>
                     </div>
 
                     <a href="{{ route('organizer.shopping.show', $list) }}" class="block mt-2">

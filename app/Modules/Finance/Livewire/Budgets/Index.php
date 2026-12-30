@@ -26,7 +26,7 @@ final class Index extends Component
     public string $incomeBaseInput = '0';
     public bool $isCustomIncome = false;
 
-    /** @var array<string, int> */
+    /** @var array<string, int|string> */
     public array $percentages = [];
 
     // Edit modal
@@ -63,7 +63,10 @@ final class Index extends Component
             ->where('household_id', $household->id)
             ->whereNull('parent_id')
             ->where('type', CategoryType::Expense)
-            ->whereNotIn('system_key', ['balance_adjustment', 'loan_disbursement_out'])
+            ->where(static function ($q): void {
+                $q->whereNull('system_key')
+                    ->orWhereNotIn('system_key', ['balance_adjustment', 'loan_disbursement_out']);
+            })
             ->whereNull('archived_at')
             ->orderBy('sort_order')
             ->get();
@@ -116,7 +119,15 @@ final class Index extends Component
     {
         $this->resetErrorBag();
 
-        $totalPct = array_sum($this->percentages);
+        foreach ($this->percentages as $pct) {
+            if (! is_numeric($pct) || (int) $pct < 0 || (int) $pct > 100) {
+                $this->addError('percentages', 'Setiap persentase kategori harus bernilai antara 0% sampai 100%.');
+
+                return;
+            }
+        }
+
+        $totalPct = array_sum(array_map('intval', $this->percentages));
         if ($totalPct !== 100) {
             $this->addError('percentages', "Total persentase harus tepat 100%. Saat ini: {$totalPct}%.");
 
@@ -147,8 +158,20 @@ final class Index extends Component
                 'social' => 0,
             ];
 
+            $validCategories = Category::query()
+                ->where('household_id', $household->id)
+                ->whereIn('id', array_keys($this->percentages))
+                ->get()
+                ->keyBy('id');
+
             foreach ($this->percentages as $catId => $pct) {
-                $nominal = (int) floor(($parsedIncome * $pct) / 100);
+                $category = $validCategories->get($catId);
+                if ($category === null) {
+                    continue;
+                }
+
+                $pctInt = (int) $pct;
+                $nominal = (int) floor(($parsedIncome * $pctInt) / 100);
 
                 $budget = Budget::query()
                     ->where('household_id', $household->id)
@@ -164,14 +187,13 @@ final class Index extends Component
                     $budget->created_by = auth()->id();
                 }
 
-                $budget->percentage = (int) $pct;
+                $budget->percentage = $pctInt;
                 $budget->amount = $nominal;
                 $budget->save();
 
-                $category = Category::find($catId);
-                if ($category !== null && $category->default_allocation !== null) {
+                if ($category->default_allocation !== null) {
                     $key = $category->default_allocation->value;
-                    $allocBps[$key] = (int) ($pct * 100);
+                    $allocBps[$key] += $pctInt * 100;
                 }
 
                 $budget->load(['category', 'household']);
@@ -235,6 +257,9 @@ final class Index extends Component
         $totalBudget = $budgetSummaries->sum('budget_amount');
         $totalSpent = $budgetSummaries->sum('spent_amount');
         $totalRemaining = $totalBudget - $totalSpent;
+        $categoriesById = $budgetSummaries->mapWithKeys(
+            static fn (array $row): array => [$row['category']->id => $row['category']]
+        );
 
         return view('finance::budgets.index', [
             'period' => $period,
@@ -242,6 +267,7 @@ final class Index extends Component
             'nextPeriod' => $nextPeriod,
             'totalIncome' => $totalIncome,
             'budgetSummaries' => $budgetSummaries,
+            'categoriesById' => $categoriesById,
             'totalBudget' => $totalBudget,
             'totalSpent' => $totalSpent,
             'totalRemaining' => $totalRemaining,

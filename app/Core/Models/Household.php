@@ -17,6 +17,12 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * @property int $finance_period_start_day
  * @property bool $finance_integration_enabled
  * @property \Carbon\CarbonImmutable|null $onboarded_at
+ * @property string|null $telegram_group_chat_id
+ * @property string|null $telegram_group_title
+ * @property string $telegram_digest_target
+ * @property string|null $group_digest_time
+ * @property \Carbon\CarbonImmutable|null $last_group_digest_sent_on
+ * @property string|null $calendar_feed_token
  */
 class Household extends Model
 {
@@ -29,12 +35,23 @@ class Household extends Model
         'finance_period_start_day',
         'finance_integration_enabled',
         'onboarded_at',
+        'telegram_group_chat_id',
+        'telegram_group_title',
+        'telegram_digest_target',
+        'group_digest_time',
+        'last_group_digest_sent_on',
+        'calendar_feed_token',
+    ];
+
+    protected $hidden = [
+        'calendar_feed_token',
     ];
 
     protected $attributes = [
         'timezone' => 'Asia/Jakarta',
         'finance_period_start_day' => 1,
         'finance_integration_enabled' => true,
+        'telegram_digest_target' => 'dm',
     ];
 
     protected function casts(): array
@@ -43,6 +60,7 @@ class Household extends Model
             'finance_period_start_day' => 'integer',
             'finance_integration_enabled' => 'boolean',
             'onboarded_at' => 'immutable_datetime',
+            'last_group_digest_sent_on' => 'immutable_date',
         ];
     }
 
@@ -66,10 +84,12 @@ class Household extends Model
     public function activeFinancePeriod(): ?HouseholdFinancePeriodSetting
     {
         $today = CarbonImmutable::now($this->timezone)->toDateString();
-        $settings = $this->financePeriodSettings()
-            ->withoutGlobalScope(HouseholdScope::class)
-            ->orderByDesc('effective_on')
-            ->get();
+        $settings = $this->relationLoaded('financePeriodSettings')
+            ? $this->financePeriodSettings->sortByDesc('effective_on')
+            : $this->financePeriodSettings()
+                ->withoutGlobalScope(HouseholdScope::class)
+                ->reorder('effective_on', 'desc')
+                ->get();
 
         foreach ($settings as $setting) {
             if ($setting->ends_on !== null
@@ -88,17 +108,21 @@ class Household extends Model
 
         return $this->financePeriodSettings()
             ->withoutGlobalScope(HouseholdScope::class)
+            ->reorder('ends_on', 'desc')
             ->whereNotNull('ends_on')
             ->whereDate('ends_on', '<', $today)
-            ->orderByDesc('ends_on')
             ->first();
     }
 
     public function hasActiveFinancePeriod(): bool
     {
-        $settings = $this->financePeriodSettings()
-            ->withoutGlobalScope(HouseholdScope::class)
-            ->get();
+        $today = CarbonImmutable::now($this->timezone)->toDateString();
+        $settings = $this->relationLoaded('financePeriodSettings')
+            ? $this->financePeriodSettings->sortByDesc('effective_on')
+            : $this->financePeriodSettings()
+                ->withoutGlobalScope(HouseholdScope::class)
+                ->reorder('effective_on', 'desc')
+                ->get();
 
         if ($settings->isEmpty()) {
             return false;
@@ -108,7 +132,18 @@ class Household extends Model
             return true;
         }
 
-        return $this->activeFinancePeriod() !== null;
+        foreach ($settings as $setting) {
+            if ($setting->ends_on === null && $setting->effective_on->toDateString() <= $today) {
+                return true;
+            }
+            if ($setting->ends_on !== null
+                && $setting->effective_on->toDateString() <= $today
+                && $setting->ends_on->toDateString() >= $today) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @return HasMany<HouseholdInvitation, $this> */

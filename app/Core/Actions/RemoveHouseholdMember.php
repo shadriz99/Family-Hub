@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace App\Core\Actions;
 
 use App\Core\Enums\MemberRole;
+use App\Core\Enums\ReminderDeliveryStatus;
 use App\Core\Models\Household;
+use App\Core\Models\ReminderDelivery;
+use App\Core\Support\HouseholdScope;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -26,6 +29,15 @@ final class RemoveHouseholdMember
             }
 
             $member->delete();
+
+            // Cancel pending reminder deliveries for removed member in this household
+            ReminderDelivery::query()
+                ->withoutGlobalScope(HouseholdScope::class)
+                ->where('household_id', $household->getKey())
+                ->where('recipient_user_id', $target->getKey())
+                ->where('status', ReminderDeliveryStatus::Pending)
+                ->update(['status' => ReminderDeliveryStatus::Cancelled]);
+
             activity()->performedOn($household)->causedBy($actor)
                 ->withProperties(['member_user_id' => $target->getKey()])
                 ->log($leaving ? 'core.household.member_left' : 'core.household.partner_removed');

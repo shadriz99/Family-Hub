@@ -44,7 +44,9 @@ final class FinanceSummaryWidget implements DashboardWidget
         }
 
         try {
-            return $household->financePeriodSettings()->exists();
+            return $household->relationLoaded('financePeriodSettings')
+                ? $household->financePeriodSettings->isNotEmpty()
+                : $household->financePeriodSettings()->exists();
         } catch (\Throwable) {
             return false;
         }
@@ -53,9 +55,12 @@ final class FinanceSummaryWidget implements DashboardWidget
     public function render(Household $household): View
     {
         return app(\App\Core\Support\HouseholdContext::class)->runInContext($household, function () use ($household): View {
-            $operationalBalance = $this->balanceService->getOperationalBalance($household);
-            $savingsBalance = $this->balanceService->getSavingsBalance($household);
-            $totalCombined = $this->balanceService->getTotalCombinedBalance($household);
+            $balanceSummary = $this->balanceService->getSummaryForHousehold($household);
+            $operationalBalance = $balanceSummary['operational'];
+            $savingsBalance = $balanceSummary['savings'];
+            $totalCombined = $balanceSummary['combined'];
+
+            $financeLocked = ! $household->hasActiveFinancePeriod();
 
             try {
                 $resolver = PeriodResolver::for($household);
@@ -68,7 +73,7 @@ final class FinanceSummaryWidget implements DashboardWidget
             $unpaidTotal = 0;
             $allocationSummary = [];
 
-            if ($currentPeriod !== null) {
+            if ($currentPeriod !== null && ! $financeLocked) {
                 $unpaidItems = PlannedItem::query()
                     ->where('household_id', $household->id)
                     ->where('period', $currentPeriod->key)
@@ -84,7 +89,7 @@ final class FinanceSummaryWidget implements DashboardWidget
 
             return view('finance::widgets.summary', [
                 'household' => $household,
-                'financeLocked' => ! $household->hasActiveFinancePeriod(),
+                'financeLocked' => $financeLocked,
                 'operationalBalance' => $operationalBalance,
                 'savingsBalance' => $savingsBalance,
                 'totalCombined' => $totalCombined,

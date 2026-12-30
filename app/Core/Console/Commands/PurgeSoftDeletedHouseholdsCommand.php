@@ -46,16 +46,17 @@ final class PurgeSoftDeletedHouseholdsCommand extends Command
             'fin_telegram_links',
             'org_shopping_items',
             'org_shopping_lists',
+            'org_task_items',
             'org_tasks',
-            'org_task_lists',
+            'org_note_items',
             'org_notes',
-            'org_calendar_events',
-            'ast_fuel_logs',
-            'ast_parts',
-            'ast_maintenance_logs',
+            'org_event_exceptions',
+            'org_events',
+            'ast_meter_readings',
+            'ast_service_records',
+            'ast_maintenance_plans',
             'ast_issues',
             'ast_documents',
-            'ast_services',
             'ast_assets',
             'ast_categories',
             'ast_locations',
@@ -73,16 +74,47 @@ final class PurgeSoftDeletedHouseholdsCommand extends Command
             $id = $household->id;
 
             DB::transaction(function () use ($household, $id, $childTables): void {
+                // Delete child rows whose parents are household-scoped
+                if (Schema::hasTable('org_task_items') && Schema::hasTable('org_tasks')) {
+                    DB::table('org_task_items')->whereIn('task_id', DB::table('org_tasks')->where('household_id', $id)->select('id'))->delete();
+                }
+                if (Schema::hasTable('org_note_items') && Schema::hasTable('org_notes')) {
+                    DB::table('org_note_items')->whereIn('note_id', DB::table('org_notes')->where('household_id', $id)->select('id'))->delete();
+                }
+                if (Schema::hasTable('org_shopping_items') && Schema::hasTable('org_shopping_lists')) {
+                    DB::table('org_shopping_items')->whereIn('shopping_list_id', DB::table('org_shopping_lists')->where('household_id', $id)->select('id'))->delete();
+                }
+                if (Schema::hasTable('org_event_exceptions') && Schema::hasTable('org_events')) {
+                    DB::table('org_event_exceptions')->whereIn('event_id', DB::table('org_events')->where('household_id', $id)->select('id'))->delete();
+                }
+                if (Schema::hasTable('fin_transaction_splits') && Schema::hasTable('fin_transactions')) {
+                    DB::table('fin_transaction_splits')->whereIn('transaction_id', DB::table('fin_transactions')->where('household_id', $id)->select('id'))->delete();
+                }
+
                 foreach ($childTables as $table) {
                     if (Schema::hasTable($table) && Schema::hasColumn($table, 'household_id')) {
                         DB::table($table)->where('household_id', $id)->delete();
                     }
                 }
 
-                // Storage clean up
+                // Clean household activity logs
+                if (Schema::hasTable('activity_log')) {
+                    DB::table('activity_log')
+                        ->where(function ($q) use ($id): void {
+                            $q->where(function ($q2) use ($id): void {
+                                $q2->where('subject_type', Household::class)->where('subject_id', $id);
+                            })->orWhere('properties->household_id', $id);
+                        })
+                        ->delete();
+                }
+
+                // Storage clean up (household dir + exported ZIPs)
                 Storage::disk('local')->deleteDirectory("households/{$id}");
                 if (Storage::disk('public')->exists("households/{$id}")) {
                     Storage::disk('public')->deleteDirectory("households/{$id}");
+                }
+                foreach (glob(storage_path("app/private/exports/household_{$id}_*.zip")) ?: [] as $exportZip) {
+                    @unlink($exportZip);
                 }
 
                 $household->forceDelete();

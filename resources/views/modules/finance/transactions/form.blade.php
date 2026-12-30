@@ -2,33 +2,37 @@
     {{-- Header --}}
     <div class="flex items-center justify-between">
         <div>
-            <h1 class="text-xl sm:text-2xl font-black tracking-tight text-[#263c32] dark:text-[#f3f1e8]">Catat Transaksi</h1>
-            <p class="text-xs sm:text-sm text-current/60">Pengeluaran cepat, pemasukan, atau transfer saldo</p>
+            <h1 class="text-xl sm:text-2xl font-black tracking-tight text-[#263c32] dark:text-[#f3f1e8]">
+                {{ $transactionId ? 'Edit Transaksi' : 'Catat Transaksi' }}
+            </h1>
+            <p class="text-xs sm:text-sm text-current/60">
+                {{ $transactionId ? 'Perbarui detail, kategori, nominal, atau rincian split transaksi' : 'Pengeluaran cepat, pemasukan, atau transfer saldo' }}
+            </p>
         </div>
 
-        <a href="{{ route('finance.transactions.index') }}" class="text-xs font-bold text-current/60 hover:underline">
+        <a href="{{ $transactionId ? route('finance.transactions.show', $transactionId) : route('finance.transactions.index') }}" class="text-xs font-bold text-current/60 hover:underline">
             &larr; Kembali
         </a>
     </div>
 
     {{-- Type Selector Tabs --}}
     <div class="flex rounded-2xl border border-current/10 bg-current/5 p-1">
-        <button wire:click="$set('type', 'expense'); $set('mode', 'quick')"
+        <button type="button" wire:click="$set('type', 'expense')"
                 class="flex-1 rounded-xl py-2 text-xs sm:text-sm font-bold transition-all {{ $type === 'expense' ? 'bg-[#ad3f45] dark:bg-[#ffafb1] dark:text-[#151f1b] text-white shadow-sm' : 'text-current/70 hover:bg-current/10' }}">
             Pengeluaran
         </button>
-        <button wire:click="$set('type', 'income'); $set('mode', 'quick')"
+        <button type="button" wire:click="$set('type', 'income')"
                 class="flex-1 rounded-xl py-2 text-xs sm:text-sm font-bold transition-all {{ $type === 'income' ? 'bg-[#28543e] text-white dark:bg-[#bad6ae] dark:text-[#151f1b] shadow-sm' : 'text-current/70 hover:bg-current/10' }}">
             Pemasukan
         </button>
-        <button wire:click="$set('type', 'transfer'); $set('mode', 'transfer')"
+        <button type="button" wire:click="$set('type', 'transfer')"
                 class="flex-1 rounded-xl py-2 text-xs sm:text-sm font-bold transition-all {{ $type === 'transfer' ? 'bg-[#386578] dark:bg-[#a7cad6] dark:text-[#151f1b] text-white shadow-sm' : 'text-current/70 hover:bg-current/10' }}">
             Transfer
         </button>
     </div>
 
     {{-- Scan Receipt Banner / Trigger (US-FIN-01 AC5) --}}
-    @if($type === 'expense')
+    @if($type === 'expense' && !$transactionId)
         <div x-data="{ uploading: false, progress: 0, uploadError: null }"
              x-on:livewire-upload-start="uploading = true; progress = 0; uploadError = null"
              x-on:livewire-upload-finish="uploading = false"
@@ -36,16 +40,16 @@
              x-on:livewire-upload-error="uploading = false; uploadError = 'Gagal mengunggah foto struk. Pastikan ukuran file wajar dan koneksi stabil.'"
              x-on:livewire-upload-progress="progress = $event.detail.progress"
              class="space-y-2">
-            <div class="flex items-center justify-between rounded-2xl border border-[#28543e] dark:border-[#bad6ae]/20 bg-[#28543e] dark:bg-[#bad6ae]/10 p-3.5">
+            <div class="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#28543e]/20 dark:border-[#bad6ae]/20 bg-[#28543e]/10 dark:bg-[#bad6ae]/10 p-3.5">
                 <div class="flex items-center gap-2.5">
-                    <x-heroicon-o-camera class="size-5 text-[#28543e] dark:text-[#bad6ae]" />
+                    <x-heroicon-o-camera class="size-5 shrink-0 text-[#28543e] dark:text-[#bad6ae]" />
                     <div class="text-xs font-semibold text-[#28543e] dark:text-[#bad6ae]">
                         <span>Pindai Struk Belanja (OCR Lokal)</span>
                         <span class="block text-[10px] text-current/70">Otomatis deteksi merchant, tanggal, & total</span>
                     </div>
                 </div>
 
-                <div class="flex items-center">
+                <div class="flex items-center gap-2">
                     {{-- Uploading State: Client to Server Transfer --}}
                     <div x-show="uploading" x-cloak class="flex items-center gap-2 text-xs font-bold text-[#28543e] dark:text-[#bad6ae]">
                         <svg class="h-4 w-4 animate-spin text-[#28543e] dark:text-[#bad6ae]" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
@@ -63,6 +67,13 @@
                         </svg>
                         <span>Membaca OCR...</span>
                     </div>
+
+                    @if($receipt_file || $receipt_ocr_summary || $receipt_ocr_raw_text)
+                        <button type="button" wire:click="clearReceipt" x-show="!uploading" wire:loading.remove wire:target="receipt_file"
+                                class="rounded-xl border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-bold text-[#ad3f45] dark:text-[#ffafb1] hover:bg-rose-500/20">
+                            Hapus / Ulangi Foto
+                        </button>
+                    @endif
 
                     {{-- Camera / Select Button --}}
                     <div x-show="!uploading">
@@ -90,8 +101,28 @@
             @enderror
 
             @if($receipt_ocr_summary)
-                <div class="rounded-2xl border border-blue-500/20 bg-blue-500/10 p-3 text-xs font-semibold text-blue-700 dark:text-blue-300">
-                    {{ $receipt_ocr_summary }}
+                <div class="rounded-2xl border border-blue-500/20 bg-blue-500/10 p-3 text-xs font-semibold text-blue-700 dark:text-blue-300 space-y-2">
+                    <div>{{ $receipt_ocr_summary }}</div>
+
+                    @if($receipt_ocr_raw_text)
+                        <div x-data="{ showRaw: false }" class="pt-1 border-t border-blue-500/20">
+                            <button type="button" @click="showRaw = !showRaw"
+                                    class="inline-flex items-center gap-1 text-[11px] font-bold underline hover:opacity-80">
+                                <span x-text="showRaw ? 'Sembunyikan Teks OCR Mentah' : 'Lihat Teks OCR Mentah'"></span>
+                            </button>
+                            <pre x-show="showRaw" x-cloak
+                                 class="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-xl bg-black/5 dark:bg-black/30 p-2.5 font-mono text-[11px] font-normal text-current">{{ $receipt_ocr_raw_text }}</pre>
+                        </div>
+                    @endif
+                </div>
+            @elseif($receipt_ocr_raw_text)
+                <div x-data="{ showRaw: false }" class="rounded-2xl border border-current/10 bg-current/5 p-3 text-xs">
+                    <button type="button" @click="showRaw = !showRaw"
+                            class="inline-flex items-center gap-1 text-[11px] font-bold text-[#28543e] dark:text-[#bad6ae] underline hover:opacity-80">
+                        <span x-text="showRaw ? 'Sembunyikan Teks OCR Mentah' : 'Lihat Teks OCR Mentah'"></span>
+                    </button>
+                    <pre x-show="showRaw" x-cloak
+                         class="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-xl bg-black/5 dark:bg-black/30 p-2.5 font-mono text-[11px] text-current/80">{{ $receipt_ocr_raw_text }}</pre>
                 </div>
             @endif
         </div>
@@ -114,7 +145,7 @@
             <label class="block text-xs font-bold text-current/70">
                 {{ $type === 'transfer' ? 'Dari Akun Sumber' : 'Menggunakan Akun' }}
             </label>
-            <select wire:model="account_id"
+            <select wire:model.live="account_id"
                     class="mt-1 w-full rounded-xl border border-current/20 bg-transparent px-3 py-2 text-sm font-semibold focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:outline-none">
                 @foreach($accounts as $acc)
                     <option value="{{ $acc->id }}">{{ $acc->name }} ({{ $acc->type->label() }})</option>
@@ -123,8 +154,8 @@
             @error('account_id') <span class="text-xs text-[#ad3f45]">{{ $message }}</span> @enderror
         </div>
 
-        {{-- Quick Mode vs Detail Mode Toggle --}}
-        @if($type !== 'transfer')
+        {{-- Quick Mode vs Detail Mode Toggle (only in create mode) --}}
+        @if($type !== 'transfer' && !$transactionId)
             <div class="mt-5 flex items-center justify-between border-t border-current/10 pt-4">
                 <span class="text-xs font-bold text-current/70">
                     {{ $mode === 'quick' ? 'Mode Cepat (1-Tap Simpan)' : 'Mode Rincian Lengkap' }}
@@ -177,6 +208,7 @@
                     <input type="text" wire:model="admin_fee" placeholder="mis. 2.500 atau 6500"
                            class="mt-1 w-full rounded-xl border border-current/20 bg-transparent px-3 py-2 text-sm focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:outline-none" />
                     <p class="text-[11px] text-current/50 mt-0.5">Otomatis dicatat sebagai pengeluaran terpisah (Biaya Admin Bank).</p>
+                    @error('admin_fee') <span class="text-xs text-[#ad3f45]">{{ $message }}</span> @enderror
                 </div>
 
                 {{-- Savings allocation goal --}}
@@ -210,7 +242,7 @@
                     </div>
 
                     @if($is_split)
-                        <div class="space-y-3 rounded-2xl border border-[#28543e] dark:border-[#bad6ae]/20 bg-[#28543e] dark:bg-[#bad6ae]/5 p-3.5">
+                        <div class="space-y-3 rounded-2xl border border-[#28543e]/20 dark:border-[#bad6ae]/20 bg-[#28543e]/5 dark:bg-[#bad6ae]/5 p-3.5">
                             <div class="flex items-center justify-between">
                                 <span class="text-xs font-bold text-[#28543e] dark:text-[#bad6ae]">Rincian Alokasi Kategori (Wajib Sama dengan Total)</span>
                                 <button type="button" wire:click="addSplitRow" class="text-xs font-bold text-[#28543e] dark:text-[#bad6ae] hover:underline">
@@ -261,7 +293,7 @@
                             </div>
 
                             {{-- Real-time Split Balance Summary --}}
-                            <div class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#28543e] dark:border-[#bad6ae]/20 pt-2.5 text-xs">
+                            <div class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#28543e]/20 dark:border-[#bad6ae]/20 pt-2.5 text-xs">
                                 <div>
                                     <span class="text-current/60">Total Rincian:</span>
                                     <strong class="font-mono ml-1">{{ \App\Core\Support\Money::format($this->splitTotal) }}</strong>
@@ -333,14 +365,19 @@
                 </div>
 
                 @if($suggested_category_name)
-                    <div class="flex items-center justify-between rounded-xl bg-[#28543e] dark:bg-[#bad6ae]/10 p-2.5 text-xs text-[#28543e] dark:text-[#bad6ae]">
+                    <div class="flex items-center justify-between rounded-xl bg-[#28543e]/10 dark:bg-[#bad6ae]/10 p-2.5 text-xs text-[#28543e] dark:text-[#bad6ae]">
                         <span>Saran kategori berdasarkan riwayat: <strong>{{ $suggested_category_name }}</strong></span>
                         <button type="button" wire:click="applySuggestion" class="rounded-lg bg-[#28543e] px-2 py-1 text-white dark:bg-[#bad6ae] dark:text-[#151f1b] font-bold">
                             Terapkan
                         </button>
                     </div>
                 @endif
+            </div>
+        @endif
 
+        {{-- Shared Date & Note fields (visible in both Detail and Transfer modes) --}}
+        @if($mode === 'detail' || $type === 'transfer')
+            <div class="mt-4 space-y-4">
                 {{-- Date --}}
                 <div>
                     <label class="block text-xs font-bold text-current/70">Tanggal Transaksi</label>
@@ -352,21 +389,20 @@
                 {{-- Note --}}
                 <div>
                     <label class="block text-xs font-bold text-current/70">Catatan (Opsional)</label>
-                    <input type="text" wire:model="note" placeholder="mis. Belanja sayur mingguan"
+                    <input type="text" wire:model="note" placeholder="{{ $type === 'transfer' ? 'mis. Pindah dana ke tabungan bulanan' : 'mis. Belanja sayur mingguan' }}"
                            class="mt-1 w-full rounded-xl border border-current/20 bg-transparent px-3 py-2 text-sm focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:outline-none" />
+                    @error('note') <span class="text-xs text-[#ad3f45]">{{ $message }}</span> @enderror
                 </div>
             </div>
-        @endif
 
-        {{-- Save Button (for detail & transfer modes) --}}
-        @if($mode === 'detail' || $type === 'transfer')
+            {{-- Save Button --}}
             <div class="mt-6 flex items-center justify-end gap-2 border-t border-current/10 pt-4">
-                <a href="{{ route('finance.transactions.index') }}" class="rounded-xl px-4 py-2 text-xs font-bold text-current/70 hover:bg-current/10">
+                <a href="{{ $transactionId ? route('finance.transactions.show', $transactionId) : route('finance.transactions.index') }}" class="rounded-xl px-4 py-2 text-xs font-bold text-current/70 hover:bg-current/10">
                     Batal
                 </a>
                 <button type="button" wire:click="saveTransaction"
                         class="rounded-xl bg-[#28543e] px-6 py-2.5 text-xs sm:text-sm font-bold text-white dark:bg-[#bad6ae] dark:text-[#151f1b] shadow-sm hover:opacity-90 active:scale-95">
-                    Simpan Transaksi
+                    {{ $transactionId ? 'Simpan Perubahan' : 'Simpan Transaksi' }}
                 </button>
             </div>
         @endif

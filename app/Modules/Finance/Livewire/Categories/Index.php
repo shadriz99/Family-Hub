@@ -11,6 +11,8 @@ use App\Modules\Finance\Enums\CategoryType;
 use App\Modules\Finance\Models\Category;
 use Illuminate\Contracts\View\View;
 use Illuminate\Validation\Rule;
+use InvalidArgumentException;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 final class Index extends Component
@@ -22,6 +24,7 @@ final class Index extends Component
     public bool $showMergeModal = false;
 
     // Form fields
+    #[Locked]
     public ?string $editingCategoryId = null;
     public ?string $parent_id = null;
     public string $name = '';
@@ -31,12 +34,15 @@ final class Index extends Component
     public ?string $default_allocation = null;
 
     // Merge fields
+    #[Locked]
     public ?string $mergeSourceId = null;
     public ?string $mergeTargetId = null;
 
     public function selectTab(string $tab): void
     {
-        $this->activeTab = $tab;
+        if (in_array($tab, [CategoryType::Expense->value, CategoryType::Income->value], true)) {
+            $this->activeTab = $tab;
+        }
     }
 
     public function openCreate(?string $parentId = null): void
@@ -75,14 +81,26 @@ final class Index extends Component
         $this->validate([
             'name' => ['required', 'string', 'max:50'],
             'type' => ['required', Rule::enum(CategoryType::class)],
-            'parent_id' => ['nullable', 'exists:fin_categories,id'],
+            'parent_id' => [
+                'nullable',
+                Rule::exists('fin_categories', 'id')
+                    ->where('household_id', $household->id)
+                    ->whereNull('parent_id'),
+            ],
             'default_allocation' => ['nullable', Rule::enum(AllocationCategory::class)],
         ]);
+
+        if ($this->editingCategoryId !== null && $this->parent_id === $this->editingCategoryId) {
+            $this->addError('parent_id', 'Kategori tidak dapat menjadi induk bagi dirinya sendiri.');
+
+            return;
+        }
 
         if ($this->editingCategoryId === null && $this->parent_id === null && $this->type === 'expense') {
             $parentExpenseCount = Category::query()
                 ->where('household_id', $household->id)
                 ->whereNull('parent_id')
+                ->whereNull('system_key')
                 ->where('type', CategoryType::Expense)
                 ->whereNull('archived_at')
                 ->count();
@@ -165,10 +183,24 @@ final class Index extends Component
     public function executeMerge(MergeCategories $merger, HouseholdContext $context): void
     {
         $household = $context->current();
+
+        $this->validate([
+            'mergeTargetId' => [
+                'required',
+                Rule::exists('fin_categories', 'id')->where('household_id', $household->id),
+            ],
+        ]);
+
         $source = Category::query()->where('household_id', $household->id)->findOrFail($this->mergeSourceId);
         $target = Category::query()->where('household_id', $household->id)->findOrFail($this->mergeTargetId);
 
-        $merger->execute($source, $target);
+        try {
+            $merger->execute($source, $target);
+        } catch (InvalidArgumentException $e) {
+            $this->addError('mergeTargetId', $e->getMessage());
+
+            return;
+        }
 
         $this->showMergeModal = false;
         session()->flash('message', "Kategori '{$source->name}' berhasil digabungkan ke '{$target->name}'.");
@@ -184,17 +216,21 @@ final class Index extends Component
             ->where('household_id', $household->id)
             ->where('type', $type)
             ->whereNull('parent_id')
-            ->with(['children' => fn ($q) => $q->orderBy('sort_order')])
+            ->withCount('transactions')
+            ->with(['children' => static fn ($q) => $q->withCount('transactions')->orderBy('sort_order')])
             ->orderBy('sort_order')
             ->get();
 
-        $mergeOptions = Category::query()
-            ->where('household_id', $household->id)
-            ->where('type', $type)
-            ->whereNull('archived_at')
-            ->when($this->mergeSourceId, fn ($q) => $q->where('id', '!=', $this->mergeSourceId))
-            ->orderBy('name')
-            ->get();
+        $mergeOptions = $this->showMergeModal
+            ? Category::query()
+                ->where('household_id', $household->id)
+                ->where('type', $type)
+                ->whereNull('archived_at')
+                ->when($this->mergeSourceId, static fn ($q, string $sourceId) => $q->where('id', '!=', $sourceId))
+                ->with('parent')
+                ->orderBy('name')
+                ->get()
+            : collect();
 
         return view('finance::categories.index', [
             'categories' => $categories,

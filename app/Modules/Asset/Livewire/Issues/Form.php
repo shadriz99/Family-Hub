@@ -11,12 +11,15 @@ use App\Modules\Asset\Models\Asset;
 use App\Modules\Asset\Models\Issue;
 use App\Modules\Asset\Models\Location;
 use Illuminate\Contracts\View\View;
+use Illuminate\Validation\Rule;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 #[Layout('layouts.app')]
 final class Form extends Component
 {
+    #[Locked]
     public ?string $issueId = null;
 
     public string $title = '';
@@ -29,6 +32,9 @@ final class Form extends Component
     {
         $household = app(HouseholdContext::class)->currentOrNull();
 
+        $assetQuery = request()->query('asset');
+        $asset = $asset ?? (is_string($assetQuery) && $assetQuery !== '' ? $assetQuery : null);
+
         if ($issue) {
             $existing = Issue::where('household_id', $household?->id)->where('id', $issue)->firstOrFail();
             $this->issueId = $existing->id;
@@ -37,10 +43,10 @@ final class Form extends Component
             $this->location_id = $existing->location_id;
             $this->priority = $existing->priority->value;
             $this->description = $existing->description ?? '';
-        } elseif ($asset) {
-            $this->asset_id = $asset;
-            $a = Asset::find($asset);
+        } elseif ($asset !== null && $asset !== '') {
+            $a = Asset::where('household_id', $household?->id)->find($asset);
             if ($a) {
+                $this->asset_id = $a->id;
                 $this->location_id = $a->location_id;
             }
         }
@@ -49,7 +55,8 @@ final class Form extends Component
     public function updatedAssetId(?string $val): void
     {
         if ($val) {
-            $a = Asset::find($val);
+            $household = app(HouseholdContext::class)->currentOrNull();
+            $a = Asset::where('household_id', $household?->id)->find($val);
             if ($a && $a->location_id && ! $this->location_id) {
                 $this->location_id = $a->location_id;
             }
@@ -63,11 +70,14 @@ final class Form extends Component
             return null;
         }
 
+        $this->asset_id = $this->asset_id !== '' ? $this->asset_id : null;
+        $this->location_id = $this->location_id !== '' ? $this->location_id : null;
+
         $this->validate([
             'title' => 'required|string|max:150',
-            'priority' => 'required|in:low,medium,urgent',
-            'asset_id' => 'nullable|exists:ast_assets,id',
-            'location_id' => 'nullable|exists:ast_locations,id',
+            'priority' => ['required', Rule::enum(IssuePriority::class)],
+            'asset_id' => ['nullable', Rule::exists('ast_assets', 'id')->where('household_id', $household->id)],
+            'location_id' => ['nullable', Rule::exists('ast_locations', 'id')->where('household_id', $household->id)],
             'description' => 'nullable|string',
         ]);
 

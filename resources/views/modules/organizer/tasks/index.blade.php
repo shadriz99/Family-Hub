@@ -23,7 +23,7 @@
                 class="flex-1 px-4 py-2.5 bg-current/5 dark:bg-current/5 border border-current/10 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#28543e] dark:focus:ring-[#bad6ae] text-[#263c32] dark:text-[#f3f1e8]"
                 required
             />
-            <button type="submit" class="px-5 py-2.5 bg-[#28543e] hover:bg-black dark:bg-[#28543e] dark:hover:opacity-90 text-white dark:bg-[#bad6ae] dark:text-[#151f1b] text-sm font-semibold rounded-xl transition">
+            <button type="submit" class="px-5 py-2.5 bg-[#28543e] hover:opacity-90 text-white dark:bg-[#bad6ae] dark:text-[#151f1b] text-sm font-semibold rounded-xl transition">
                 Simpan
             </button>
         </form>
@@ -101,7 +101,7 @@
                     <button 
                         type="button" 
                         wire:click="toggleComplete('{{ $task->id }}')" 
-                        class="w-11 h-11 flex-shrink-0 flex items-center justify-center rounded-xl border-2 transition {{ $task->status->value === 'done' ? 'bg-[#28543e] dark:bg-[#bad6ae] border-[#28543e] dark:border-[#bad6ae] text-white' : 'border-current/15 hover:border-[#28543e] dark:border-[#bad6ae] text-transparent hover:text-[#637067]' }}"
+                        class="w-11 h-11 flex-shrink-0 flex items-center justify-center rounded-xl border-2 transition {{ $task->status->value === 'done' ? 'bg-[#28543e] dark:bg-[#bad6ae] border-[#28543e] dark:border-[#bad6ae] text-white dark:text-[#151f1b]' : 'border-current/15 hover:border-[#28543e] dark:border-[#bad6ae] text-transparent hover:text-[#637067]' }}"
                         title="{{ $task->status->value === 'done' ? 'Tandai belum selesai' : 'Tandai selesai' }}"
                     >
                         <svg class="w-6 h-6 stroke-current stroke-2 fill-none" viewBox="0 0 24 24">
@@ -111,31 +111,73 @@
 
                     <!-- Content -->
                     <div class="flex-1 min-w-0">
-                        <div class="flex flex-wrap items-center gap-2">
-                            <h3 class="text-base font-semibold text-[#263c32] dark:text-[#f3f1e8] {{ $task->status->value === 'done' ? 'line-through text-[#637067] dark:text-[#637067]' : '' }}">
-                                {{ $task->title }}
-                            </h3>
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="flex flex-wrap items-center gap-2 min-w-0">
+                                <h3 class="text-base font-semibold text-[#263c32] dark:text-[#f3f1e8] {{ $task->status->value === 'done' ? 'line-through text-[#637067] dark:text-[#637067]' : '' }}">
+                                    {{ $task->title }}
+                                </h3>
 
-                            @if ($task->priority->value === 'high')
-                                <span class="px-2 py-0.5 text-xs font-semibold rounded-md bg-rose-100 text-[#ad3f45] dark:bg-rose-950/50 dark:text-[#ffafb1]">
-                                    Tinggi
-                                </span>
-                            @endif
+                                @if ($task->priority->value === 'high')
+                                    <span class="px-2 py-0.5 text-xs font-semibold rounded-md bg-rose-100 text-[#ad3f45] dark:bg-rose-950/50 dark:text-[#ffafb1]">
+                                        Tinggi
+                                    </span>
+                                @endif
 
-                            @if ($task->rrule)
-                                <span class="px-2 py-0.5 text-xs font-medium rounded-md bg-[#28543e]/10 text-[#28543e] dark:bg-[#28543e]/10 dark:text-[#bad6ae] flex items-center gap-1">
-                                    <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                                    </svg>
-                                    Berulang
-                                </span>
-                            @endif
+                                @if ($task->rrule)
+                                    <span class="px-2 py-0.5 text-xs font-medium rounded-md bg-[#28543e]/10 text-[#28543e] dark:bg-[#bad6ae]/15 dark:text-[#bad6ae] flex items-center gap-1">
+                                        <svg class="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                                        </svg>
+                                        {{ \App\Core\Recurrence\Recurrence::humanize($task->rrule) }}
+                                    </span>
+                                @endif
 
-                            @if ($task->expense_on_complete)
-                                <span class="px-2 py-0.5 text-xs font-medium rounded-md bg-amber-50 text-[#87571f] dark:bg-amber-950/50 dark:text-[#edc48b] flex items-center gap-1">
-                                    <x-heroicon-o-banknotes class="mr-1 inline-block size-4 align-text-bottom" /> Biaya @if($task->expense_estimate) Rp {{ number_format($task->expense_estimate, 0, ',', '.') }} @endif
-                                </span>
-                            @endif
+                                @if ($task->items->isNotEmpty())
+                                    @php
+                                        $doneItemsCount = $task->items->where('is_done', true)->count();
+                                        $totalItemsCount = $task->items->count();
+                                    @endphp
+                                    <span class="px-2 py-0.5 text-xs font-semibold rounded-md {{ $doneItemsCount === $totalItemsCount ? 'bg-[#28543e]/15 text-[#28543e] dark:bg-[#bad6ae]/20 dark:text-[#bad6ae]' : 'bg-current/5 text-[#637067] dark:text-[#b2beb2]' }}">
+                                        <x-heroicon-o-list-bullet class="mr-0.5 inline-block size-3.5 align-text-bottom" />
+                                        {{ $doneItemsCount }}/{{ $totalItemsCount }}
+                                    </span>
+                                @endif
+
+                                @if ($task->reminder_offset)
+                                    <span class="px-2 py-0.5 text-xs font-medium rounded-md bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300 flex items-center gap-1">
+                                        <x-heroicon-o-bell class="size-3.5 shrink-0" />
+                                        {{ $task->reminder_offset->label() }}
+                                    </span>
+                                @endif
+
+                                @if ($task->expense_on_complete)
+                                    <span class="px-2 py-0.5 text-xs font-medium rounded-md bg-amber-50 text-[#87571f] dark:bg-amber-950/50 dark:text-[#edc48b] flex items-center gap-1">
+                                        <x-heroicon-o-banknotes class="mr-1 inline-block size-4 align-text-bottom" /> Biaya @if($task->expense_estimate) Rp {{ number_format($task->expense_estimate, 0, ',', '.') }} @endif
+                                    </span>
+                                @endif
+                            </div>
+
+                            <!-- Edit & Delete actions (mobile-friendly touch targets) -->
+                            <div class="flex items-center gap-1 shrink-0">
+                                <a
+                                    href="{{ route('organizer.tasks.edit', $task->id) }}"
+                                    aria-label="Edit tugas {{ $task->title }}"
+                                    title="Edit tugas"
+                                    class="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl text-[#637067] hover:bg-current/5 hover:text-[#28543e] dark:text-[#b2beb2] dark:hover:text-[#bad6ae] transition"
+                                >
+                                    <x-heroicon-o-pencil-square class="size-4" />
+                                </a>
+                                <button
+                                    type="button"
+                                    wire:click="deleteTask('{{ $task->id }}')"
+                                    wire:confirm="Yakin ingin menghapus tugas '{{ $task->title }}'?"
+                                    aria-label="Hapus tugas {{ $task->title }}"
+                                    title="Hapus tugas"
+                                    class="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl text-[#637067] hover:bg-rose-500/10 hover:text-rose-500 dark:text-[#b2beb2] dark:hover:text-[#ffafb1] transition"
+                                >
+                                    <x-heroicon-o-trash class="size-4" />
+                                </button>
+                            </div>
                         </div>
 
                         @if ($task->description)
@@ -227,7 +269,7 @@
                     <button type="button" wire:click="skipExpenseComplete" class="px-4 py-2 text-sm text-[#637067] dark:text-[#637067] hover:bg-current/5 rounded-xl">
                         Lewati
                     </button>
-                    <button type="button" wire:click="confirmExpenseComplete" class="px-4 py-2 text-sm font-semibold text-white bg-[#28543e] dark:bg-[#bad6ae] hover:opacity-90 rounded-xl">
+                    <button type="button" wire:click="confirmExpenseComplete" class="px-4 py-2 text-sm font-semibold text-white bg-[#28543e] dark:bg-[#bad6ae] dark:text-[#151f1b] hover:opacity-90 rounded-xl">
                         Simpan Transaksi
                     </button>
                 </div>

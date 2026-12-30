@@ -14,7 +14,7 @@
     </div>
 
     @if (session()->has('message'))
-        <div class="rounded-2xl bg-[#28543e] dark:bg-[#bad6ae]/10 p-4 text-xs sm:text-sm font-semibold text-[#28543e] dark:text-[#bad6ae]">
+        <div class="rounded-2xl bg-[#28543e]/10 dark:bg-[#bad6ae]/10 p-4 text-xs sm:text-sm font-semibold text-[#28543e] dark:text-[#bad6ae]">
             {{ session('message') }}
         </div>
     @endif
@@ -25,7 +25,7 @@
             <div class="flex flex-col justify-between rounded-3xl border border-current/10 bg-[#fffefa] p-5 shadow-sm transition-colors dark:bg-[#1f2c25] {{ !$bill->is_active ? 'opacity-50' : '' }}">
                 <div>
                     <div class="flex items-center justify-between">
-                        <span class="rounded-full px-2 py-0.5 text-[10px] font-bold {{ $bill->direction->value === 'expense' ? 'bg-rose-500/10 text-[#ad3f45]' : 'bg-[#28543e]/10 dark:bg-[#bad6ae]/15 text-[#28543e]' }}">
+                        <span class="rounded-full px-2 py-0.5 text-[10px] font-bold {{ $bill->direction->value === 'expense' ? 'bg-rose-500/10 text-[#ad3f45] dark:text-[#ffafb1]' : 'bg-[#28543e]/10 dark:bg-[#bad6ae]/15 text-[#28543e] dark:text-[#bad6ae]' }}">
                             {{ $bill->direction->label() }}
                         </span>
 
@@ -40,8 +40,9 @@
                     </div>
 
                     <div class="mt-3 space-y-1 text-xs text-current/60">
-                        <div>Kategori: <strong class="text-current/80">{{ $bill->category->name }}</strong></div>
-                        <div>Akun Default: <strong class="text-current/80">{{ $bill->account->name }}</strong></div>
+                        <div>Jadwal: <strong class="text-current/80">{{ \App\Core\Recurrence\Recurrence::humanize($bill->rrule) }}</strong></div>
+                        <div>Kategori: <strong class="text-current/80">{{ $bill->category?->name ?? '-' }}</strong></div>
+                        <div>Akun Default: <strong class="text-current/80">{{ $bill->account?->name ?? '-' }}</strong></div>
                         <div>Mulai: {{ $bill->dtstart->translatedFormat('d M Y') }}</div>
                         @if($bill->until)
                             <div>Sampai: {{ $bill->until->translatedFormat('d M Y') }}</div>
@@ -54,8 +55,13 @@
                         Edit
                     </button>
                     <button wire:click="toggleActive('{{ $bill->id }}')"
-                            class="rounded-xl px-2.5 py-1 text-xs font-semibold {{ $bill->is_active ? 'text-[#ad3f45] hover:bg-rose-500/10' : 'text-[#28543e] hover:opacity-90/10' }}">
+                            class="rounded-xl px-2.5 py-1 text-xs font-semibold {{ $bill->is_active ? 'text-[#87571f] dark:text-[#edc48b] hover:bg-amber-500/10' : 'text-[#28543e] dark:text-[#bad6ae] hover:bg-[#28543e]/10' }}">
                         {{ $bill->is_active ? 'Nonaktifkan' : 'Aktifkan' }}
+                    </button>
+                    <button wire:click="deleteBill('{{ $bill->id }}')"
+                            wire:confirm="Yakin ingin menghapus tagihan rutin '{{ $bill->name }}'? Rencana tagihan yang belum dibayar akan ikut dihapus."
+                            class="rounded-xl px-2.5 py-1 text-xs font-semibold text-[#ad3f45] dark:text-[#ffafb1] hover:bg-rose-500/10">
+                        Hapus
                     </button>
                 </div>
             </div>
@@ -69,7 +75,7 @@
     {{-- Form Modal --}}
     @if($showFormModal)
         <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-            <div class="w-full max-w-md rounded-3xl border border-current/10 bg-[#fffefa] p-6 shadow-2xl transition-colors dark:bg-[#1f2c25]">
+            <div class="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl border border-current/10 bg-[#fffefa] p-6 shadow-2xl transition-colors dark:bg-[#1f2c25]">
                 <h3 class="text-lg font-black text-[#263c32] dark:text-[#f3f1e8]">
                     {{ $editingBillId ? 'Edit Rutinitas' : 'Tambah Tagihan / Pemasukan Rutin' }}
                 </h3>
@@ -77,7 +83,7 @@
                 <form wire:submit.prevent="saveBill" class="mt-4 space-y-4">
                     <div>
                         <label class="block text-xs font-bold text-current/70">Arah Arus Kas</label>
-                        <select wire:model="direction"
+                        <select wire:model.live="direction"
                                 class="mt-1 w-full rounded-xl border border-current/20 bg-transparent px-3 py-2 text-sm focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:outline-none">
                             <option value="expense">Pengeluaran Rutin (Tagihan / Biaya)</option>
                             <option value="income">Pemasukan Rutin (Gaji / Pendapatan Tetap)</option>
@@ -98,7 +104,7 @@
                                     class="mt-1 w-full rounded-xl border border-current/20 bg-transparent px-3 py-2 text-sm focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:outline-none">
                                 <option value="">-- Kategori --</option>
                                 @foreach($categories as $cat)
-                                    <option value="{{ $cat->id }}">{{ $cat->name }}</option>
+                                    <option value="{{ $cat->id }}">{{ $cat->parent ? $cat->parent->name . ' › ' : '' }}{{ $cat->name }}</option>
                                 @endforeach
                             </select>
                             @error('category_id') <span class="text-xs text-[#ad3f45]">{{ $message }}</span> @enderror
@@ -129,17 +135,41 @@
                         <label for="is_var" class="text-xs font-semibold text-current/80">Nominal berubah-ubah tiap bulan (mis. listrik/air)</label>
                     </div>
 
-                    <div class="grid grid-cols-2 gap-3">
+                    <div class="grid grid-cols-1 gap-3 {{ $preset === 'monthly_day' ? 'sm:grid-cols-2' : '' }}">
                         <div>
-                            <label class="block text-xs font-bold text-current/70">Ulang Tiap Tanggal (1-28)</label>
-                            <input type="number" min="1" max="28" wire:model="monthly_day"
-                                   class="mt-1 w-full rounded-xl border border-current/20 bg-transparent px-3 py-2 text-sm focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:outline-none" />
+                            <label class="block text-xs font-bold text-current/70">Frekuensi Pengulangan</label>
+                            <select wire:model.live="preset"
+                                    class="mt-1 w-full rounded-xl border border-current/20 bg-transparent px-3 py-2 text-sm focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:outline-none">
+                                <option value="monthly_day">Bulanan (Tanggal Tetap)</option>
+                                <option value="weekly">Mingguan</option>
+                                <option value="yearly">Tahunan</option>
+                            </select>
+                            @error('preset') <span class="text-xs text-[#ad3f45]">{{ $message }}</span> @enderror
                         </div>
 
+                        @if($preset === 'monthly_day')
+                            <div>
+                                <label class="block text-xs font-bold text-current/70">Ulang Tiap Tanggal (1-28)</label>
+                                <input type="number" min="1" max="28" wire:model="monthly_day"
+                                       class="mt-1 w-full rounded-xl border border-current/20 bg-transparent px-3 py-2 text-sm focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:outline-none" />
+                                @error('monthly_day') <span class="text-xs text-[#ad3f45]">{{ $message }}</span> @enderror
+                            </div>
+                        @endif
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-3">
                         <div>
                             <label class="block text-xs font-bold text-current/70">Mulai Tanggal</label>
                             <input type="date" wire:model="dtstart"
                                    class="mt-1 w-full rounded-xl border border-current/20 bg-transparent px-3 py-2 text-sm focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:outline-none" />
+                            @error('dtstart') <span class="text-xs text-[#ad3f45]">{{ $message }}</span> @enderror
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-bold text-current/70">Berakhir Tanggal (Opsional)</label>
+                            <input type="date" wire:model="until"
+                                   class="mt-1 w-full rounded-xl border border-current/20 bg-transparent px-3 py-2 text-sm focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:outline-none" />
+                            @error('until') <span class="text-xs text-[#ad3f45]">{{ $message }}</span> @enderror
                         </div>
                     </div>
 

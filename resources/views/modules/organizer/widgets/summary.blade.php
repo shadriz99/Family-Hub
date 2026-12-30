@@ -9,7 +9,7 @@
                 <p class="text-xs text-[#637067] dark:text-[#b2beb2]">{{ __('Tugas, belanja, & acara') }}</p>
             </div>
         </div>
-        <a href="{{ route('calendar.index') }}" class="text-xs font-semibold text-[#28543e] hover:underline dark:text-[#bad6ae]">
+        <a href="{{ route('calendar.index') }}" class="shrink-0 whitespace-nowrap text-xs font-semibold text-[#28543e] hover:underline dark:text-[#bad6ae]">
             {{ __('Buka Kalender') }} &rarr;
         </a>
     </div>

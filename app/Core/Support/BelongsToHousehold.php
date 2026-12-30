@@ -34,6 +34,16 @@ trait BelongsToHousehold
                 throw new LogicException('A household record cannot be created for another household.');
             }
         });
+
+        static::updating(static function (Model $model): void {
+            if ($model->isDirty('household_id')) {
+                $originalId = $model->getOriginal('household_id');
+                $newId = $model->getAttribute('household_id');
+                if ($originalId !== null && (string) $newId !== (string) $originalId) {
+                    throw new LogicException('A household record cannot be moved to another household.');
+                }
+            }
+        });
     }
 
     /**

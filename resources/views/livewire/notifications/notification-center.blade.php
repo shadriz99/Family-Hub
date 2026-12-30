@@ -9,21 +9,43 @@
             </p>
         </div>
 
-        @if ($unreadCount > 0)
-            <div>
+        <div class="flex flex-wrap items-center gap-2">
+            @if ($unreadCount > 0)
                 <button type="button"
                     wire:click="markAllAsRead"
                     class="inline-flex items-center gap-2 rounded-2xl border border-current/15 bg-[#fffefa]/80 px-4 py-2 text-sm font-medium transition-colors hover:bg-[#fffefa] dark:bg-[#1f2c25] dark:hover:bg-[#283830]">
                     <x-heroicon-o-check-circle class="size-4" />
                     <span>{{ __('Tandai Semua Dibaca') }}</span>
                 </button>
-            </div>
-        @endif
+            @endif
+            @if ($readCount > 0)
+                <button type="button"
+                    wire:click="clearRead"
+                    wire:confirm="{{ __('Hapus semua notifikasi yang sudah dibaca?') }}"
+                    class="inline-flex items-center gap-2 rounded-2xl border border-red-500/20 px-4 py-2 text-sm font-medium text-red-600 transition-colors hover:bg-red-500/10 dark:text-red-400">
+                    <x-heroicon-o-trash class="size-4" />
+                    <span>{{ __('Hapus yang Dibaca') }}</span>
+                </button>
+            @endif
+        </div>
+    </div>
+
+    <div class="flex items-center gap-2">
+        <button type="button"
+            wire:click="setFilter('all')"
+            class="rounded-xl px-4 py-2 text-xs font-semibold transition-colors {{ $filter === 'all' ? 'bg-[#28543e] text-white dark:bg-[#bad6ae] dark:text-[#151f1b]' : 'border border-current/15 text-current/75 hover:bg-current/5' }}">
+            {{ __('Semua') }}
+        </button>
+        <button type="button"
+            wire:click="setFilter('unread')"
+            class="rounded-xl px-4 py-2 text-xs font-semibold transition-colors {{ $filter === 'unread' ? 'bg-[#28543e] text-white dark:bg-[#bad6ae] dark:text-[#151f1b]' : 'border border-current/15 text-current/75 hover:bg-current/5' }}">
+            {{ __('Belum Dibaca') }} ({{ $unreadCount }})
+        </button>
     </div>
 
     @if ($notifications->isEmpty())
         <x-empty-state
-            :title="__('Belum Ada Notifikasi')"
+            :title="$filter === 'unread' ? __('Tidak Ada Notifikasi Baru') : __('Belum Ada Notifikasi')"
             :description="__('Semua pemberitahuan dan pengingat yang masuk akan ditampilkan di sini.')" />
     @else
         <div class="space-y-3">
@@ -37,7 +59,7 @@
                 @endphp
                 <div class="group relative flex items-start justify-between gap-4 rounded-2xl border p-4 transition-all {{ $isUnread ? 'border-[#28543e]/30 bg-[#28543e]/5 dark:border-[#bad6ae]/30 dark:bg-[#bad6ae]/10' : 'border-current/10 bg-[#fffefa] dark:bg-[#1f2c25]' }}">
                     <div class="flex-1 space-y-1">
-                        <div class="flex items-center gap-2">
+                        <div class="flex flex-wrap items-center gap-2">
                             @if ($isUnread)
                                 <span class="size-2 rounded-full bg-[#28543e] dark:bg-[#bad6ae]" aria-label="{{ __('Belum dibaca') }}"></span>
                             @endif
@@ -45,7 +67,7 @@
                                 {{ $title }}
                             </h2>
                             <span class="text-xs text-[#637067] dark:text-[#b2beb2]">
-                                • {{ $notification->created_at->diffForHumans() }}
+                                &bull; {{ $notification->created_at->timezone($timezone)->diffForHumans() }}
                             </span>
                         </div>
 
@@ -57,12 +79,12 @@
 
                         @if ($url)
                             <div class="pt-1">
-                                <a href="{{ $url }}"
-                                    wire:click="markAsRead('{{ $notification->id }}')"
+                                <button type="button"
+                                    wire:click="openNotification('{{ $notification->id }}')"
                                     class="inline-flex items-center gap-1 text-xs font-semibold text-[#28543e] hover:underline dark:text-[#bad6ae]">
                                     <span>{{ __('Lihat detail') }}</span>
                                     <x-heroicon-m-arrow-top-right-on-square class="size-3.5" />
-                                </a>
+                                </button>
                             </div>
                         @endif
                     </div>
@@ -87,6 +109,10 @@
                     </div>
                 </div>
             @endforeach
+        </div>
+
+        <div class="pt-2">
+            {{ $notifications->links() }}
         </div>
     @endif
 </div>

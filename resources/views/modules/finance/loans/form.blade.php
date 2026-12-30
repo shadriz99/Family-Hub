@@ -90,7 +90,7 @@
 
                 <div>
                     <label class="block text-xs font-bold text-current/70">Frekuensi</label>
-                    <select wire:model="frequency"
+                    <select wire:model.live="frequency"
                             class="mt-1 w-full rounded-xl border border-current/20 bg-transparent px-3 py-2 text-sm focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:outline-none">
                         <option value="monthly">Bulanan (Tanggal yang sama tiap bulan)</option>
                         <option value="weekly">Mingguan</option>
@@ -161,7 +161,7 @@
                                 <span class="font-bold">Cicilan {{ $p['sequence'] }}/{{ $installment_count }}</span>
                                 <span class="text-current/60">{{ $p['due_date']->translatedFormat('d M Y') }}</span>
                                 @if($p['paid_before'])
-                                    <span class="rounded bg-[#28543e] dark:bg-[#bad6ae]/10 px-1.5 py-0.2 text-[9px] font-bold text-[#28543e]">Sudah Lunas</span>
+                                    <span class="rounded bg-[#28543e]/10 dark:bg-[#bad6ae]/15 px-1.5 py-0.2 text-[9px] font-bold text-[#28543e] dark:text-[#bad6ae]">Sudah Lunas</span>
                                 @endif
                             </div>
                             <div class="font-black text-[#ad3f45] dark:text-[#ffafb1]">

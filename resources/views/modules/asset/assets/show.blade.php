@@ -51,7 +51,15 @@
                 <button wire:click="openDisposeModal" class="inline-flex items-center rounded-xl border border-current/10 bg-[#fffefa] px-3 py-2 text-xs font-semibold text-[#263c32] shadow-xs hover:bg-current/5 dark:bg-[#1f2c25] dark:text-[#b2beb2]">
                     Pelepasan
                 </button>
+            @else
+                <button wire:click="reactivateAsset" wire:confirm="Aktifkan kembali aset '{{ $asset->name }}'?" class="inline-flex items-center rounded-xl border border-[#28543e]/30 bg-[#28543e]/10 px-3 py-2 text-xs font-semibold text-[#28543e] shadow-xs hover:opacity-90 dark:border-[#bad6ae]/30 dark:bg-[#bad6ae]/15 dark:text-[#bad6ae]">
+                    <x-heroicon-o-arrow-path class="mr-1 inline-block size-4 align-text-bottom" /> Aktifkan Kembali
+                </button>
             @endif
+
+            <button wire:click="deleteAsset" wire:confirm="Hapus aset '{{ $asset->name }}'? Semua jadwal perawatan dan pengingat terkait akan dibatalkan." class="inline-flex items-center rounded-xl border border-rose-500/20 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-[#ad3f45] shadow-xs hover:bg-rose-500/15 dark:text-[#ffafb1]">
+                <x-heroicon-o-trash class="mr-1 inline-block size-4 align-text-bottom" /> Hapus Aset
+            </button>
         </div>
     </div>
 
@@ -104,7 +112,14 @@
                         </div>
                         <div>
                             <dt class="text-[#637067] dark:text-[#637067]">Harga Beli</dt>
-                            <dd class="font-medium text-[#263c32] dark:text-[#f3f1e8] mt-0.5">{{ $asset->purchase_price ? 'Rp ' . number_format($asset->purchase_price, 0, ',', '.') : '-' }}</dd>
+                            <dd class="font-medium text-[#263c32] dark:text-[#f3f1e8] mt-0.5 flex flex-wrap items-center gap-2">
+                                <span>{{ $asset->purchase_price ? 'Rp ' . number_format($asset->purchase_price, 0, ',', '.') : '-' }}</span>
+                                @if($financeEnabled && $asset->purchase_transaction_id)
+                                    <a href="{{ route('finance.transactions.show', $asset->purchase_transaction_id) }}" class="text-[11px] font-semibold text-[#28543e] hover:underline dark:text-[#bad6ae]">
+                                        Lihat Transaksi →
+                                    </a>
+                                @endif
+                            </dd>
                         </div>
                         <div>
                             <dt class="text-[#637067] dark:text-[#637067]">Dibeli Dari</dt>
@@ -113,7 +128,7 @@
                         @if($asset->current_meter !== null)
                             <div>
                                 <dt class="text-[#637067] dark:text-[#637067]">Pembacaan Meter</dt>
-                                <dd class="font-bold text-[#263c32] dark:text-[#f3f1e8] mt-0.5">{{ number_format($asset->current_meter, 0, ',', '.') }} {{ $asset->meter_unit?->value ?? 'km' }} ({{ $asset->meter_updated_on ? $asset->meter_updated_on->translatedFormat('d M Y') : 'awal' }})</dd>
+                                <dd class="font-bold text-[#263c32] dark:text-[#f3f1e8] mt-0.5">{{ number_format($asset->current_meter, 0, ',', '.') }} {{ $asset->meter_unit?->label() ?? 'km' }} ({{ $asset->meter_updated_on ? $asset->meter_updated_on->translatedFormat('d M Y') : 'awal' }})</dd>
                             </div>
                         @endif
                     </dl>
@@ -125,12 +140,127 @@
                         </div>
                     @endif
                 </div>
+
+                {{-- Riwayat Meter & Pemakaian --}}
+                @if($asset->meter_unit !== null)
+                    @php $unitLabel = $asset->meter_unit->label(); @endphp
+                    <div class="rounded-2xl border border-current/10 bg-[#fffefa] p-5 shadow-xs dark:bg-[#1f2c25]">
+                        <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h2 class="text-sm font-semibold text-[#263c32] dark:text-[#f3f1e8]">Riwayat Meter & Pemakaian</h2>
+                                <p class="text-xs text-[#637067]">10 pencatatan meter terakhir dan rata-rata pemakaian bulanan</p>
+                            </div>
+                            <button wire:click="openMeterModal" class="rounded-lg border border-current/10 bg-current/5 px-3 py-1.5 text-xs font-semibold text-[#263c32] hover:bg-current/10 dark:text-[#f3f1e8]">
+                                + Catat Meter
+                            </button>
+                        </div>
+
+                        <div class="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <div class="rounded-xl bg-current/5 p-3">
+                                <span class="block text-[11px] text-[#637067]">Meter Saat Ini</span>
+                                <span class="text-base font-bold text-[#263c32] dark:text-[#f3f1e8] tabular-nums">
+                                    {{ $asset->current_meter !== null ? number_format($asset->current_meter, 0, ',', '.') . ' ' . $unitLabel : 'Belum dicatat' }}
+                                </span>
+                                @if($asset->meter_updated_on)
+                                    <span class="block text-[11px] text-[#637067]">Diperbarui {{ $asset->meter_updated_on->translatedFormat('d M Y') }}</span>
+                                @endif
+                            </div>
+                            <div class="rounded-xl bg-current/5 p-3">
+                                <span class="block text-[11px] text-[#637067]">Rata-rata Pemakaian</span>
+                                @if($avgMonthlyUsage !== null)
+                                    <span class="text-base font-bold text-[#28543e] dark:text-[#bad6ae] tabular-nums">
+                                        {{ number_format($avgMonthlyUsage, 0, ',', '.') }} {{ $unitLabel }}/bulan
+                                    </span>
+                                    <span class="block text-[11px] text-[#637067]">Dihitung dari pembacaan awal s/d terbaru</span>
+                                @else
+                                    <span class="text-sm font-medium text-[#637067]">Butuh min. 2 pencatatan berbeda hari</span>
+                                @endif
+                            </div>
+                        </div>
+
+                        @if($meterReadings->isEmpty())
+                            <p class="rounded-xl border border-dashed border-current/15 p-4 text-center text-xs text-[#637067]">
+                                Belum ada riwayat pembacaan meter.
+                            </p>
+                        @else
+                            <div class="overflow-x-auto">
+                                <table class="w-full text-left text-xs">
+                                    <thead>
+                                        <tr class="border-b border-current/10 text-[11px] text-[#637067]">
+                                            <th class="pb-2 font-medium">Tanggal</th>
+                                            <th class="pb-2 font-medium">Angka Meter</th>
+                                            <th class="pb-2 font-medium">Akumulasi</th>
+                                            <th class="pb-2 font-medium">Sumber</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody class="divide-y divide-current/10">
+                                        @foreach($meterReadings as $idx => $mr)
+                                            @php
+                                                $prevReading = $meterReadings->get($idx + 1);
+                                                $delta = $prevReading ? ($mr->reading - $prevReading->reading) : null;
+                                            @endphp
+                                            <tr>
+                                                <td class="py-2 text-[#263c32] dark:text-[#f3f1e8]">{{ $mr->read_on->translatedFormat('d M Y') }}</td>
+                                                <td class="py-2 font-medium text-[#263c32] dark:text-[#f3f1e8] tabular-nums">
+                                                    {{ number_format($mr->raw_reading, 0, ',', '.') }} {{ $unitLabel }}
+                                                    @if($mr->is_reset)
+                                                        <span class="ml-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-400">Reset</span>
+                                                    @endif
+                                                </td>
+                                                <td class="py-2 text-[#637067] tabular-nums">
+                                                    {{ number_format($mr->reading, 0, ',', '.') }} {{ $unitLabel }}
+                                                    @if($delta !== null && $delta >= 0)
+                                                        <span class="text-[11px] text-[#28543e] dark:text-[#bad6ae]">(+{{ number_format($delta, 0, ',', '.') }})</span>
+                                                    @endif
+                                                </td>
+                                                <td class="py-2 text-[#637067]">
+                                                    {{ $mr->source === 'service_record' ? 'Servis' : 'Manual' }}
+                                                </td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            </div>
+                        @endif
+                    </div>
+                @endif
             </div>
 
-            {{-- Kolom Kanan: Biaya Servis & Status Terdekat --}}
+            {{-- Kolom Kanan: TCO & Biaya Servis --}}
             <div class="space-y-6">
+                {{-- Total Biaya Kepemilikan (TCO) --}}
                 <div class="rounded-2xl border border-current/10 bg-[#fffefa] p-5 shadow-xs dark:bg-[#1f2c25]">
-                    <h2 class="text-sm font-semibold text-[#263c32] dark:text-[#f3f1e8] mb-3">Total Biaya Pemeliharaan</h2>
+                    <h2 class="text-sm font-semibold text-[#263c32] dark:text-[#f3f1e8] mb-3">Total Biaya Kepemilikan (TCO)</h2>
+                    <div class="rounded-xl bg-[#28543e]/10 p-3.5 dark:bg-[#bad6ae]/15 mb-3">
+                        <span class="text-xs text-[#28543e] dark:text-[#bad6ae] block">Akumulasi Kepemilikan</span>
+                        <span class="text-xl font-bold text-[#28543e] dark:text-[#bad6ae] tabular-nums">
+                            Rp {{ number_format($totalTco, 0, ',', '.') }}
+                        </span>
+                    </div>
+                    <dl class="space-y-2 text-xs">
+                        <div class="flex items-center justify-between">
+                            <dt class="text-[#637067]">Harga Beli</dt>
+                            <dd class="font-semibold text-[#263c32] dark:text-[#f3f1e8] tabular-nums">Rp {{ number_format($purchasePrice, 0, ',', '.') }}</dd>
+                        </div>
+                        <div class="flex items-center justify-between">
+                            <dt class="text-[#637067]">Total Servis & Perawatan</dt>
+                            <dd class="font-semibold text-[#263c32] dark:text-[#f3f1e8] tabular-nums">Rp {{ number_format($totalCostAllTime, 0, ',', '.') }}</dd>
+                        </div>
+                        <div class="flex items-center justify-between">
+                            <dt class="text-[#637067]">Perpanjangan Dokumen / Pajak</dt>
+                            <dd class="font-semibold text-[#263c32] dark:text-[#f3f1e8] tabular-nums">Rp {{ number_format($totalDocumentCost, 0, ',', '.') }}</dd>
+                        </div>
+                        @if($costPerMeterUnit !== null && $asset->meter_unit !== null)
+                            <div class="flex items-center justify-between border-t border-current/10 pt-2">
+                                <dt class="text-[#637067]">Biaya Operasional / {{ $asset->meter_unit->label() }}</dt>
+                                <dd class="font-semibold text-[#28543e] dark:text-[#bad6ae] tabular-nums">Rp {{ number_format($costPerMeterUnit, 0, ',', '.') }} / {{ $asset->meter_unit->label() }}</dd>
+                            </div>
+                        @endif
+                    </dl>
+                </div>
+
+                <div class="rounded-2xl border border-current/10 bg-[#fffefa] p-5 shadow-xs dark:bg-[#1f2c25]">
+                    <h2 class="text-sm font-semibold text-[#263c32] dark:text-[#f3f1e8] mb-3">Ringkasan Biaya Servis</h2>
                     <div class="space-y-3">
                         <div class="rounded-xl bg-current/5 p-3 dark:bg-current/5">
                             <span class="text-xs text-[#637067] dark:text-[#637067] block">12 Bulan Terakhir</span>
@@ -146,6 +276,14 @@
                         </div>
                     </div>
                 </div>
+            </div>
+
+            <div class="lg:col-span-3">
+                <livewire:asset.media-attachments
+                    model-type="asset"
+                    :model-id="$asset->id"
+                    title="Foto & Lampiran Aset"
+                    description="Unggah foto aset, faktur pembelian, atau garansi (JPG/PNG/WEBP/PDF, maks 10 MB, privat per rumah tangga)." />
             </div>
         </div>
     @endif
@@ -168,10 +306,11 @@
                 <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     @foreach($asset->maintenancePlans as $plan)
                         @php
-                            $status = $plan->computedStatus();
+                            $status = $plan->computedStatus(currentMeter: $asset->current_meter);
                             $effectiveDate = $plan->effectiveDueDate();
+                            $meterUnitLabel = $asset->meter_unit?->label() ?? 'km';
                         @endphp
-                        <div class="rounded-2xl border border-current/10 bg-[#fffefa] p-4 shadow-xs dark:bg-[#1f2c25]" id="plan-{{ $plan->id }}">
+                        <div class="rounded-2xl border border-current/10 bg-[#fffefa] p-4 shadow-xs dark:bg-[#1f2c25] {{ ! $plan->is_active ? 'opacity-70' : '' }}" id="plan-{{ $plan->id }}">
                             <div class="flex items-start justify-between gap-2">
                                 <div>
                                     <h3 class="text-sm font-semibold text-[#263c32] dark:text-[#f3f1e8]">{{ $plan->name }}</h3>
@@ -181,13 +320,19 @@
                                             ({{ $plan->interval_value }} {{ $plan->interval_unit?->label() }})
                                         @endif
                                         @if($plan->meter_interval)
-                                            ({{ number_format($plan->meter_interval, 0, ',', '.') }} km)
+                                            ({{ number_format($plan->meter_interval, 0, ',', '.') }} {{ $meterUnitLabel }})
                                         @endif
                                     </p>
                                 </div>
-                                <span class="rounded-lg px-2 py-0.5 text-xs font-medium {{ $status->badgeClass() }}">
-                                    {{ $status->label() }}
-                                </span>
+                                @if(! $plan->is_active)
+                                    <span class="rounded-lg bg-stone-500/15 px-2 py-0.5 text-xs font-medium text-stone-600 dark:text-stone-400">
+                                        Dijeda
+                                    </span>
+                                @else
+                                    <span class="rounded-lg px-2 py-0.5 text-xs font-medium {{ $status->badgeClass() }}">
+                                        {{ $status->label() }}
+                                    </span>
+                                @endif
                             </div>
 
                             <div class="mt-3 space-y-1 text-xs text-[#637067] dark:text-[#b2beb2]">
@@ -199,28 +344,39 @@
                                     </div>
                                 @endif
                                 @if($plan->next_due_meter)
-                                    <div>Target meter: <strong>{{ number_format($plan->next_due_meter, 0, ',', '.') }} km</strong></div>
+                                    <div>Target meter: <strong>{{ number_format($plan->next_due_meter, 0, ',', '.') }} {{ $meterUnitLabel }}</strong></div>
                                 @endif
                                 @if($plan->last_done_on)
                                     <div class="text-[#637067]">Terakhir dilakukan: {{ $plan->last_done_on->translatedFormat('d M Y') }}</div>
                                 @endif
                             </div>
 
-                            <div class="mt-4 flex items-center justify-between border-t border-current/10 pt-3">
-                                <div class="flex items-center gap-2">
-                                    <button wire:click="openSnoozeModal('{{ $plan->id }}')" class="text-xs font-medium text-[#637067] hover:text-[#263c32] dark:hover:text-[#f3f1e8]">
-                                        <x-heroicon-o-clock class="mr-1 inline-block size-4 align-text-bottom" /> Tunda
+                            <div class="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-current/10 pt-3">
+                                <div class="flex flex-wrap items-center gap-2.5">
+                                    @if($plan->is_active)
+                                        <button wire:click="openSnoozeModal('{{ $plan->id }}')" class="text-xs font-medium text-[#637067] hover:text-[#263c32] dark:hover:text-[#f3f1e8]">
+                                            <x-heroicon-o-clock class="mr-0.5 inline-block size-3.5 align-text-bottom" /> Tunda
+                                        </button>
+                                    @endif
+                                    <button wire:click="toggleActive('{{ $plan->id }}')" class="text-xs font-medium text-[#637067] hover:text-[#263c32] dark:hover:text-[#f3f1e8]">
+                                        @if($plan->is_active)
+                                            <x-heroicon-o-pause-circle class="mr-0.5 inline-block size-3.5 align-text-bottom" /> Jeda
+                                        @else
+                                            <x-heroicon-o-play-circle class="mr-0.5 inline-block size-3.5 align-text-bottom" /> Aktifkan
+                                        @endif
                                     </button>
                                     <a href="{{ route('assets.plans.edit', ['plan' => $plan->id]) }}" class="text-xs font-medium text-[#637067] hover:text-[#263c32] dark:hover:text-[#f3f1e8]">
-                                        <x-heroicon-o-pencil class="mr-1 inline-block size-4 align-text-bottom" /> Edit
+                                        <x-heroicon-o-pencil class="mr-0.5 inline-block size-3.5 align-text-bottom" /> Edit
                                     </a>
                                     <button wire:confirm="Apakah Anda yakin ingin menghapus rencana perawatan '{{ $plan->name }}'?" wire:click="deletePlan('{{ $plan->id }}')" class="text-xs font-medium text-rose-500 hover:text-[#ad3f45] dark:hover:text-rose-400">
-                                        <x-heroicon-o-trash class="mr-1 inline-block size-4 align-text-bottom" /> Hapus
+                                        <x-heroicon-o-trash class="mr-0.5 inline-block size-3.5 align-text-bottom" /> Hapus
                                     </button>
                                 </div>
-                                <a href="{{ route('assets.services.create', ['asset' => $asset->id, 'plan' => $plan->id]) }}" class="inline-flex items-center rounded-lg bg-[#28543e] px-3 py-1 text-xs font-semibold text-white dark:bg-[#bad6ae] dark:text-[#151f1b] shadow-xs hover:opacity-90">
-                                    Tandai Selesai
-                                </a>
+                                @if($plan->is_active)
+                                    <a href="{{ route('assets.services.create', ['asset' => $asset->id, 'plan' => $plan->id]) }}" class="inline-flex items-center rounded-lg bg-[#28543e] px-3 py-1 text-xs font-semibold text-white dark:bg-[#bad6ae] dark:text-[#151f1b] shadow-xs hover:opacity-90">
+                                        Tandai Selesai
+                                    </a>
+                                @endif
                             </div>
                         </div>
                     @endforeach
@@ -258,7 +414,7 @@
                                         </span>
                                         @if($rec->meter_reading)
                                             <span class="text-xs text-[#637067]">
-                                                • {{ number_format($rec->meter_reading, 0, ',', '.') }} km
+                                                • {{ number_format($rec->meter_reading, 0, ',', '.') }} {{ $asset->meter_unit?->label() ?? 'km' }}
                                             </span>
                                         @endif
                                     </div>
@@ -276,7 +432,17 @@
                                     <span class="text-sm font-bold text-[#263c32] dark:text-[#f3f1e8]">
                                         Rp {{ number_format($rec->cost, 0, ',', '.') }}
                                     </span>
-                                    <div class="mt-2">
+                                    @if($financeEnabled && $rec->transaction_id)
+                                        <div class="mt-1">
+                                            <a href="{{ route('finance.transactions.show', $rec->transaction_id) }}" class="text-[11px] font-semibold text-[#28543e] hover:underline dark:text-[#bad6ae]">
+                                                Transaksi Finance →
+                                            </a>
+                                        </div>
+                                    @endif
+                                    <div class="mt-2 flex items-center justify-end gap-3">
+                                        <a href="{{ route('assets.services.edit', $rec->id) }}" class="text-xs font-medium text-[#637067] hover:text-[#263c32] dark:hover:text-[#f3f1e8]">
+                                            Edit
+                                        </a>
                                         <button wire:click="deleteService('{{ $rec->id }}')" wire:confirm="Hapus catatan servis ini? Transaksi keuangan terkait juga akan dihapus." class="text-xs text-rose-500 hover:text-[#ad3f45]">
                                             Hapus
                                         </button>
@@ -295,7 +461,7 @@
         <div class="space-y-4">
             <div class="flex items-center justify-between">
                 <h2 class="text-base font-semibold text-[#263c32] dark:text-[#f3f1e8]">Dokumen & Garansi</h2>
-                <a href="{{ route('assets.documents.create', ['asset' => $asset->id]) }}" class="inline-flex items-center rounded-xl bg-[#28543e] px-3.5 py-1.5 text-xs font-semibold text-white dark:bg-[#bad6ae] dark:text-[#151f1b] shadow-xs hover:opacity-90">
+                <a href="{{ route('assets.asset_documents.create', ['asset' => $asset->id]) }}" class="inline-flex items-center rounded-xl bg-[#28543e] px-3.5 py-1.5 text-xs font-semibold text-white dark:bg-[#bad6ae] dark:text-[#151f1b] shadow-xs hover:opacity-90">
                     + Tambah Dokumen
                 </a>
             </div>
@@ -332,13 +498,18 @@
                                 @endif
                             </div>
 
-                            @if($doc->status->value === 'active')
-                                <div class="mt-3 border-t border-current/10 pt-2 flex justify-end">
-                                    <a href="{{ route('assets.documents.show', $doc->id) }}" class="text-xs font-medium text-[#28543e] hover:text-[#28543e]">
-                                        Perpanjang / Rincian →
-                                    </a>
+                            <div class="mt-3 border-t border-current/10 pt-2 flex items-center justify-between gap-2">
+                                <div>
+                                    @if($financeEnabled && isset($documentTransactions[$doc->id]))
+                                        <a href="{{ route('finance.transactions.show', $documentTransactions[$doc->id]) }}" class="text-[11px] font-semibold text-[#28543e] hover:underline dark:text-[#bad6ae]">
+                                            Transaksi Finance →
+                                        </a>
+                                    @endif
                                 </div>
-                            @endif
+                                <a href="{{ route('assets.documents.show', $doc->id) }}" class="text-xs font-medium text-[#28543e] hover:underline dark:text-[#bad6ae]">
+                                    {{ $doc->status->value === 'active' ? 'Perpanjang / Rincian →' : 'Rincian →' }}
+                                </a>
+                            </div>
                         </div>
                     @endforeach
                 </div>

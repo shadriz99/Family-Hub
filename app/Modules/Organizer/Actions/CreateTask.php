@@ -11,6 +11,7 @@ use App\Modules\Organizer\Enums\TaskReminderOffset;
 use App\Modules\Organizer\Enums\TaskStatus;
 use App\Modules\Organizer\Models\Task;
 use App\Modules\Organizer\Models\TaskItem;
+use App\Modules\Organizer\Services\OrganizerReminderSyncService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -19,6 +20,7 @@ final class CreateTask
 {
     public function __construct(
         private readonly HouseholdContext $context,
+        private readonly OrganizerReminderSyncService $reminderSync,
     ) {
     }
 
@@ -63,7 +65,8 @@ final class CreateTask
             $task->title = trim($data['title']);
             $task->description = $data['description'] ?? null;
             $task->assignee_user_id = $data['assignee_user_id'] ?? null;
-            $task->due_date = ! empty($data['due_date']) ? CarbonImmutable::parse($data['due_date']) : null;
+            $tz = $household->timezone ?: 'Asia/Jakarta';
+            $task->due_date = ! empty($data['due_date']) ? CarbonImmutable::parse($data['due_date'], $tz) : null;
             $task->due_time = $data['due_time'] ?? null;
             $task->priority = $priority;
             $task->rrule = ! empty($data['rrule']) ? $data['rrule'] : null;
@@ -94,6 +97,8 @@ final class CreateTask
                     $item->save();
                 }
             }
+
+            $this->reminderSync->syncTaskReminder($task, $household, $user);
 
             return $task;
         });

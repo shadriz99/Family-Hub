@@ -40,6 +40,24 @@ return [
             'report' => false,
         ],
 
+        'asset_media' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private/asset-media'),
+            'visibility' => 'private',
+            'serve' => false,
+            'throw' => false,
+            'report' => false,
+        ],
+
+        'note_media' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private/note-media'),
+            'visibility' => 'private',
+            'serve' => false,
+            'throw' => false,
+            'report' => false,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),

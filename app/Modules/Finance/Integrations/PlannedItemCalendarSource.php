@@ -43,7 +43,7 @@ final class PlannedItemCalendarSource implements CalendarSource
                         $from->toDateString(),
                         $to->toDateString(),
                     ])
-                    ->with('category')
+                    ->with(['category' => static fn ($q) => $q->withTrashed()])
                     ->get();
             } catch (\Illuminate\Database\QueryException) {
                 return [];
@@ -56,11 +56,12 @@ final class PlannedItemCalendarSource implements CalendarSource
                 $icon = $item->direction === Direction::Expense ? '💸' : '💰';
                 $title = "{$icon} {$item->name} · {$formattedAmount}";
 
+                $tz = $h->timezone ?: 'Asia/Jakarta';
                 // Color scheme §9.3: overdue #E11D48, planned #0284C7, partial #F59E0B, paid #059669
                 $color = match (true) {
                     $item->status === PlannedStatus::Paid => '#059669',
                     $item->status === PlannedStatus::Partial => '#F59E0B',
-                    $item->isOverdue() => '#E11D48',
+                    $item->isOverdue($tz) => '#E11D48',
                     default => '#0284C7',
                 };
 
@@ -76,7 +77,7 @@ final class PlannedItemCalendarSource implements CalendarSource
                     color: $color,
                     url: $url,
                     status: $item->status->value,
-                    description: $item->category->name,
+                    description: $item->category !== null ? $item->category->name : '',
                 );
             }
 

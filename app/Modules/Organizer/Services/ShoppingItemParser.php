@@ -61,7 +61,10 @@ final class ShoppingItemParser
 
     public function guessGroup(string $name): ShoppingGroup
     {
-        $lower = strtolower($name);
+        $lower = mb_strtolower(trim($name));
+        if ($lower === '') {
+            return ShoppingGroup::Other;
+        }
 
         $dictionary = [
             ShoppingGroup::Produce->value => ['sayur', 'bayam', 'kangkung', 'wortel', 'tomat', 'cabai', 'cabe', 'kentang', 'buah', 'apel', 'jeruk', 'pisang', 'semangka', 'melon', 'alpukat', 'timun', 'buncis', 'jamur', 'selada', 'brokoli'],
@@ -73,11 +76,30 @@ final class ShoppingItemParser
             ShoppingGroup::Baby->value => ['popok', 'pampers', 'diaper', 'bubur bayi', 'minyak telon', 'bedak bayi'],
         ];
 
+        $multiWordEntries = [];
+        $singleWordEntries = [];
+
         foreach ($dictionary as $groupKey => $keywords) {
             foreach ($keywords as $kw) {
-                if (str_contains($lower, $kw)) {
-                    return ShoppingGroup::from($groupKey);
+                if (str_contains($kw, ' ')) {
+                    $multiWordEntries[] = ['keyword' => $kw, 'group' => $groupKey];
+                } else {
+                    $singleWordEntries[] = ['keyword' => $kw, 'group' => $groupKey];
                 }
+            }
+        }
+
+        // Match longer multi-word phrases first so specific items ("pasta gigi", "minyak telon")
+        // take precedence over generic single-word keywords ("pasta", "minyak").
+        usort(
+            $multiWordEntries,
+            static fn (array $a, array $b): int => mb_strlen($b['keyword']) <=> mb_strlen($a['keyword'])
+        );
+
+        foreach ([...$multiWordEntries, ...$singleWordEntries] as $entry) {
+            $pattern = '/(?<![\p{L}\p{N}])' . preg_quote($entry['keyword'], '/') . '(?![\p{L}\p{N}])/u';
+            if (preg_match($pattern, $lower) === 1) {
+                return ShoppingGroup::from($entry['group']);
             }
         }
 

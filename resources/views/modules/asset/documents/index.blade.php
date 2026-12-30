@@ -35,14 +35,37 @@
         <a href="{{ route('assets.vendors') }}" class="rounded-lg px-3.5 py-1.5 text-sm font-medium text-[#637067] hover:bg-current/5 dark:text-[#637067]">
             <x-heroicon-o-user class="mr-1 inline-block size-4 align-text-bottom" /> Vendor / Teknisi
         </a>
+        <a href="{{ route('assets.locations') }}" class="rounded-lg px-3.5 py-1.5 text-sm font-medium text-[#637067] hover:bg-current/5 dark:text-[#637067]">
+            <x-heroicon-o-map-pin class="mr-1 inline-block size-4 align-text-bottom" /> Lokasi
+        </a>
+        <a href="{{ route('assets.categories') }}" class="rounded-lg px-3.5 py-1.5 text-sm font-medium text-[#637067] hover:bg-current/5 dark:text-[#637067]">
+            <x-heroicon-o-tag class="mr-1 inline-block size-4 align-text-bottom" /> Kategori
+        </a>
+    </div>
+
+    {{-- Aktif / Digantikan (Superseded) Tabs --}}
+    <div class="mb-4 flex flex-wrap gap-2">
+        <button wire:click="$set('status', 'active')" class="rounded-xl px-4 py-2 text-xs font-semibold {{ $status === 'active' ? 'bg-[#28543e] text-white dark:bg-[#bad6ae] dark:text-[#151f1b]' : 'bg-current/5 text-[#637067] hover:bg-current/10 dark:text-[#b2beb2]' }}">
+            Aktif ({{ $activeCount }})
+        </button>
+        <button wire:click="$set('status', 'superseded')" class="rounded-xl px-4 py-2 text-xs font-semibold {{ $status === 'superseded' ? 'bg-[#28543e] text-white dark:bg-[#bad6ae] dark:text-[#151f1b]' : 'bg-current/5 text-[#637067] hover:bg-current/10 dark:text-[#b2beb2]' }}">
+            Digantikan ({{ $supersededCount }})
+        </button>
+        <button wire:click="$set('status', 'all')" class="rounded-xl px-4 py-2 text-xs font-semibold {{ $status === 'all' ? 'bg-[#28543e] text-white dark:bg-[#bad6ae] dark:text-[#151f1b]' : 'bg-current/5 text-[#637067] hover:bg-current/10 dark:text-[#b2beb2]' }}">
+            Semua ({{ $activeCount + $supersededCount }})
+        </button>
     </div>
 
     {{-- Filter bar --}}
     <div class="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-current/10 bg-[#fffefa] p-4 shadow-xs dark:bg-[#1f2c25]">
-        <label class="flex items-center gap-2 text-xs font-semibold text-[#263c32] dark:text-[#b2beb2] cursor-pointer">
-            <input type="checkbox" wire:model.live="expiringOnly" class="h-4 w-4 rounded border-current/15 text-[#28543e] focus:ring-[#28543e] dark:focus:ring-[#bad6ae]" />
-            <span class="inline-flex items-center gap-1.5"><x-heroicon-o-exclamation-triangle class="size-4 text-[#87571f] dark:text-[#edc48b]" /> Hanya yang kedaluwarsa ≤ 60 hari ke depan</span>
-        </label>
+        @if($status !== 'superseded')
+            <label class="flex items-center gap-2 text-xs font-semibold text-[#263c32] dark:text-[#b2beb2] cursor-pointer">
+                <input type="checkbox" wire:model.live="expiringOnly" class="h-4 w-4 rounded border-current/15 text-[#28543e] focus:ring-[#28543e] dark:focus:ring-[#bad6ae]" />
+                <span class="inline-flex items-center gap-1.5"><x-heroicon-o-exclamation-triangle class="size-4 text-[#87571f] dark:text-[#edc48b]" /> Hanya yang kedaluwarsa ≤ 60 hari ke depan</span>
+            </label>
+        @else
+            <span class="text-xs text-[#637067]">Menampilkan riwayat dokumen yang telah diperpanjang (digantikan).</span>
+        @endif
         <div>
             <select wire:model.live="type" class="rounded-xl border border-current/10 bg-current/5 px-3 py-1.5 text-xs text-[#263c32] focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:outline-hidden dark:bg-current/5 dark:text-[#f3f1e8]">
                 <option value="">Semua Jenis Dokumen</option>

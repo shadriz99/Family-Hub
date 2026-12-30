@@ -80,11 +80,14 @@
             <p class="text-xs text-current/60">Peringkat pos pengeluaran terbesar periode {{ $period->start->translatedFormat('F Y') }}</p>
         </div>
 
-        <div class="space-y-3">
+        <div class="space-y-2">
             @forelse($categoryBreakdown as $row)
-                <div>
+                <a href="{{ route('finance.transactions.index', ['period' => $period->key, 'category' => $row['category']->id, 'type' => 'expense']) }}"
+                   class="block rounded-2xl p-2 -mx-2 transition-colors hover:bg-current/5 group">
                     <div class="flex items-center justify-between text-xs font-bold mb-1">
-                        <span class="text-[#263c32] dark:text-[#f3f1e8]">{{ $row['category']->name }}</span>
+                        <span class="text-[#263c32] dark:text-[#f3f1e8] group-hover:text-[#28543e] dark:group-hover:text-[#bad6ae] group-hover:underline">
+                            {{ $row['category']->name }}
+                        </span>
                         <span>
                             <x-money :amount="$row['amount']" />
                             <span class="text-current/50 font-normal">({{ $row['percentage'] }}%)</span>
@@ -93,7 +96,7 @@
                     <div class="h-2 w-full overflow-hidden rounded-full bg-current/10">
                         <div class="h-full rounded-full bg-[#28543e] dark:bg-[#bad6ae] transition-all" style="width: {{ $row['percentage'] }}%"></div>
                     </div>
-                </div>
+                </a>
             @empty
                 <div class="rounded-2xl border border-dashed border-current/15 p-8 text-center text-xs text-current/60">
                     Belum ada pengeluaran tercatat pada periode ini.
@@ -109,6 +112,31 @@
             <p class="text-xs text-current/60">Perbandingan pergerakan pemasukan, pengeluaran, dan surplus tabungan</p>
         </div>
 
+        @php
+            $maxTrendValue = max(1, (int) collect($twelvePeriods)->flatMap(static fn (array $tp): array => [$tp['income'], $tp['expense']])->max());
+        @endphp
+
+        {{-- Clickable Monthly Trend Bars --}}
+        <div class="mb-5 grid grid-cols-6 sm:grid-cols-12 gap-2 items-end h-32 pt-2">
+            @foreach($twelvePeriods as $tp)
+                @php
+                    $incH = $tp['income'] > 0 ? max(6, (int) round(($tp['income'] / $maxTrendValue) * 100)) : 2;
+                    $expH = $tp['expense'] > 0 ? max(6, (int) round(($tp['expense'] / $maxTrendValue) * 100)) : 2;
+                @endphp
+                <a href="{{ route('finance.transactions.index', ['period' => $tp['period']->key]) }}"
+                   title="{{ $tp['label'] }} — Masuk: {{ \App\Core\Support\Money::format($tp['income']) }}, Keluar: {{ \App\Core\Support\Money::format($tp['expense']) }}"
+                   class="group flex h-full flex-col items-center justify-end gap-1 rounded-xl p-1 transition-colors hover:bg-current/5">
+                    <div class="flex h-24 w-full items-end justify-center gap-1">
+                        <div class="w-2.5 rounded-t bg-[#28543e]/80 dark:bg-[#bad6ae]/80 group-hover:opacity-100 transition-all" style="height: {{ $incH }}%"></div>
+                        <div class="w-2.5 rounded-t bg-[#ad3f45]/80 dark:bg-[#ffafb1]/80 group-hover:opacity-100 transition-all" style="height: {{ $expH }}%"></div>
+                    </div>
+                    <span class="text-[10px] font-bold text-current/60 group-hover:text-[#28543e] dark:group-hover:text-[#bad6ae] truncate max-w-full">
+                        {{ $tp['period']->start->translatedFormat('M') }}
+                    </span>
+                </a>
+            @endforeach
+        </div>
+
         <div class="overflow-x-auto">
             <table class="w-full text-left text-xs">
                 <thead>
@@ -122,14 +150,23 @@
                 <tbody class="divide-y divide-current/5">
                     @foreach($twelvePeriods as $tp)
                         <tr class="hover:bg-current/5">
-                            <td class="py-2.5 font-bold">{{ $tp['label'] }}</td>
+                            <td class="py-2.5 font-bold">
+                                <a href="{{ route('finance.transactions.index', ['period' => $tp['period']->key]) }}"
+                                   class="text-[#263c32] dark:text-[#f3f1e8] hover:text-[#28543e] dark:hover:text-[#bad6ae] hover:underline">
+                                    {{ $tp['label'] }}
+                                </a>
+                            </td>
                             <td class="py-2.5 text-right text-[#28543e] dark:text-[#bad6ae] font-semibold">
-                                <x-money :amount="$tp['income']" />
+                                <a href="{{ route('finance.transactions.index', ['period' => $tp['period']->key, 'type' => 'income']) }}" class="hover:underline">
+                                    <x-money :amount="$tp['income']" />
+                                </a>
                             </td>
                             <td class="py-2.5 text-right text-[#ad3f45] dark:text-[#ffafb1] font-semibold">
-                                <x-money :amount="$tp['expense']" />
+                                <a href="{{ route('finance.transactions.index', ['period' => $tp['period']->key, 'type' => 'expense']) }}" class="hover:underline">
+                                    <x-money :amount="$tp['expense']" />
+                                </a>
                             </td>
-                            <td class="py-2.5 text-right font-black {{ $tp['net'] < 0 ? 'text-[#ad3f45]' : 'text-[#28543e]' }}">
+                            <td class="py-2.5 text-right font-black {{ $tp['net'] < 0 ? 'text-[#ad3f45] dark:text-[#ffafb1]' : 'text-[#28543e] dark:text-[#bad6ae]' }}">
                                 <x-money :amount="$tp['net']" />
                             </td>
                         </tr>

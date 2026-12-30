@@ -1,22 +1,33 @@
-# ADR-013: Integrasi Bot Telegram Pengeluaran & OCR Struk Deterministik Ringan ODROID
+# ADR-013: Integrasi Bot Telegram Pengeluaran, Menu Keuangan, Organizer & OCR Struk Ringan ODROID
 
 ## Status
-Diterima (Accepted) — disepakati pada sesi Grilling Round 1 (mengukuhkan `LOG-074`).
+Diperbarui (v2 — Accepted) — awalnya disepakati pada sesi Grilling Round 1 (`LOG-074`), ditingkatkan pada review v2 (2026-12-29).
 
 ## Konteks
-Pencatatan pengeluaran harian (misal saat berbelanja di pasar, minimarket, atau warung) membutuhkan kecepatan (*frictionless capture*). Membuka web browser di ponsel seringkali dirasa lambat saat terburu-buru. Namun, menjalankan model AI LLM lokal pada server keluarga (ODROID-C2 dengan 2GB RAM) sangat tidak mungkin karena akan memicu out-of-memory (OOM) dan freeze sistem. Mengirim data struk ke LLM cloud juga melanggar prinsip privasi keluarga tanpa biaya langganan API berbayar.
+Pencatatan pengeluaran harian, pemantauan budget bulanan, daftar belanja, dan pengingat rumah tangga membutuhkan kecepatan (*frictionless capture*) tanpa membebani server keluarga ODROID-C2 (1.9 GiB RAM, 2 FrankenPHP Octane workers, tanpa LLM lokal maupun biaya API berbayar).
 
 ## Keputusan
-1. **Antarmuka Chatbot Telegram:** Menggunakan bot Telegram resmi berbasis Bot API standar tanpa pustaka SDK berat, memanfaatkan `Illuminate\Support\Facades\Http`.
-2. **Parser Deterministik:** Mengembangkan `NaturalExpenseParser` di PHP murni yang mengekstrak nominal berbasis pola angka Indonesia (`25rb`, `50k`, `1.5jt`, `50.000`) dan mencocokkan kata kunci akun/kategori lokal secara deterministik (< 5 MB RAM, < 10 ms).
-3. **Pipa OCR Struk Lokal:** Menggunakan binary Tesseract OCR lokal yang terpasang di sistem Linux untuk membaca nama toko, tanggal, dan total nominal dari foto struk yang dikirimkan.
-4. **Alur Konfirmasi Draft Wajib (*Safety Guard*):**
-   - Transaksi yang diekstrak dari teks maupun foto tidak langsung ditulis ke tabel `Transaction`.
-   - Data disimpan sementara dalam kolom `pending_draft` pada `telegram_links`.
-   - Bot mengirimkan pesan pratinjau beserta tombol inline keyboard `[ ✅ Simpan ]` dan `[ ❌ Batal ]`.
-   - Hanya ketika pengguna menekan tombol simpan, transaksi resmi dibuat dengan metadata `source: telegram`.
-5. **Mode Jaringan Fleksibel:** Mendukung mode Webhook dengan secret token guard untuk deployment publik, serta Artisan Poller (`php artisan telegram:poll`) untuk server rumahan di balik NAT/CGNAT tanpa domain publik.
+1. **Antarmuka Chatbot Telegram HTML-Safe:** Menggunakan Bot API standar via `Illuminate\Support\Facades\Http` dengan `parse_mode: 'HTML'` dan escaping `e()` (menghindari error Markdown v1 pada karakter `_`/`*`), serta `update_id` deduplication via `Cache::add()`.
+2. **Parser Deterministik Multi-Tipe (`NaturalExpenseParser`):**
+   - Mendukung **Pengeluaran** (teks biasa / `/catat`), **Pemasukan** (`+` / `masuk` / `/masuk`), dan **Transfer** (`tf` / `transfer` / `/transfer` dengan pola `ke`/`->`).
+   - Memprioritaskan angka bermata uang/satuan (`40rb`, `50.000`, `Rp 25k`) dibanding jumlah barang (`"ayam 2 porsi 40rb"` -> `40.000`), mendukung tanggal relatif (`kemarin`, `hari ini`) sesuai timezone household (`Asia/Jakarta`), dan mendukung akun default per-anggota (`default_account_id`).
+3. **OCR Struk Asinkron (Non-Blocking Octane):**
+   - Webhook menerima foto, membalas status `"⏳ Sedang dipindai..."`, lalu mengirim `ProcessTelegramReceiptJob` ke cron queue (`--memory=128`) sehingga 2 worker Octane tidak terblokir dan retry Telegram tidak menggandakan proses.
+   - Caption foto diparsing sebagai hint override (`bca`, `kemarin`, nominal); file gambar sementara selalu dihapus (`finally`) agar eMMC dan zip backup tetap ramping.
+4. **Draft Aman dengan Inline Editing & Undo:**
+   - Setiap draft memiliki `pending_draft_id` unik, scope `chat_id`, dan TTL 15 menit.
+   - Keyboard pratinjau mendukung `[✅ Simpan]`, `[❌ Batal]`, `[🏦 Akun]`, `[🏷️ Kategori]`, dan `[📅 Tgl]`.
+   - Setelah tersimpan (`source_type = 'telegram'`), pengguna mendapat tombol `[↩️ Batalkan (Undo)]` serta perintah `/undo` (jendela 15 menit).
+5. **Menu Keuangan & Organizer Modular:**
+   - `TelegramFinanceReportService`: `/menu` interaktif, `/saldo` (Operasional vs Tabungan), `/hariini`, `/kemarin`, `/budget` (persentase & progress bar per kategori periode aktif), `/alokasi`, `/periode` (arus kas & rata-rata harian), `/tagihan`, `/terakhir`.
+   - `TelegramOrganizerHandler`: `/beli` (via `ShoppingItemParser`), `/belanja`, `/tugas` (via `CreateTask`).
+6. **Grup Keluarga & Notifikasi Proaktif (`TelegramChannel`):**
+   - Mendukung DM pribadi dan satu grup keluarga tertaut (`/linkgrup`) dengan pemicu ketat di grup (command / `@mention` / reply / foto bercaption `/catat`).
+   - `TelegramChannel` terhubung langsung ke `DailyDigestNotification` (diperkaya rekap pengeluaran kemarin + progres % budget per kategori), `ReminderNotification`, dan `TestNotification`, dengan kontrol `notify_telegram` per-user dan routing Ringkasan Pagi per-household (`dm` / `group` / `both`).
+7. **Keamanan & Operasional:**
+   - `TelegramWebhookController` menerapkan *fail-closed* (`503` jika secret kosong) dan `hash_equals()`.
+   - Rate-limiting pada verifikasi `/start <kode>`, pelepasan aman saat re-linking, serta perintah `php artisan telegram:webhook --set|--info|--delete|--commands` (otomatis memanggil `setMyCommands`).
 
 ## Konsekuensi
-- **Positif:** Pencatatan super cepat di bawah 5 detik; konsumsi RAM minimal dan CPU aman dari freeze; privasi 100% terjaga di server lokal tanpa biaya API eksternal.
-- **Negatif:** Parsing berbasis regex/aturan deterministik memerlukan format angka yang wajar, namun mitigasi kesalahan ditangani secara elegan oleh tahap konfirmasi draft.
+- **Positif:** Nol daemon tambahan di ODROID-C2; tidak memblokir worker web saat OCR; fitur keuangan, organizer, dan notifikasi pagi terpadu dalam satu bot yang aman untuk DM maupun grup keluarga.
+- **Negatif:** OCR via cron queue membutuhkan waktu tunggu 15–60 detik saat foto diproses (dapat dipercepat kapan saja dengan persistent queue worker jika diperlukan).

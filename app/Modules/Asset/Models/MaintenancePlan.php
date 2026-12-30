@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Asset\Models;
 
+use App\Core\Models\Household;
 use App\Core\Support\BelongsToHousehold;
+use App\Core\Support\HouseholdContext;
 use App\Models\User;
 use App\Modules\Asset\Enums\IntervalUnit;
 use App\Modules\Asset\Enums\MaintenanceTrigger;
@@ -40,6 +42,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * @property CarbonImmutable|null $created_at
  * @property CarbonImmutable|null $updated_at
  * @property CarbonImmutable|null $deleted_at
+ * @property-read Household|null $household
  * @property-read Asset|null $asset
  * @property-read Vendor|null $vendor
  */
@@ -134,11 +137,36 @@ final class MaintenancePlan extends Model
     }
 
     /**
+     * Resolve household timezone without triggering lazy-loading.
+     */
+    private function resolveTimezone(?string $timezone = null): string
+    {
+        if ($timezone !== null && $timezone !== '') {
+            return $timezone;
+        }
+
+        if ($this->relationLoaded('household')) {
+            /** @var Household|null $household */
+            $household = $this->getRelation('household');
+            if ($household !== null && $household->timezone !== '') {
+                return $household->timezone;
+            }
+        }
+
+        $current = app(HouseholdContext::class)->currentOrNull();
+        if ($current !== null && $current->timezone !== '') {
+            return $current->timezone;
+        }
+
+        return 'Asia/Jakarta';
+    }
+
+    /**
      * Tanggal efektif dengan mempertimbangkan snooze (BR-AST-013).
      */
     public function effectiveDueDate(): ?CarbonImmutable
     {
-        if ($this->snoozed_until && $this->next_due_on && $this->snoozed_until->isAfter($this->next_due_on)) {
+        if ($this->snoozed_until && $this->next_due_on && $this->snoozed_until->toDateString() > $this->next_due_on->toDateString()) {
             return $this->snoozed_until;
         }
 
@@ -148,13 +176,10 @@ final class MaintenancePlan extends Model
     /**
      * Hitung status rencana saat ini (BR-AST-014).
      */
-    public function computedStatus(?CarbonImmutable $today = null, ?int $currentMeter = null): PlanStatus
+    public function computedStatus(?CarbonImmutable $today = null, ?int $currentMeter = null, ?string $timezone = null): PlanStatus
     {
-        $today = $today ?? CarbonImmutable::today();
-
-        if ($currentMeter === null && $this->asset) {
-            $currentMeter = $this->asset->current_meter;
-        }
+        $todayDateStr = ($today ?? CarbonImmutable::now($this->resolveTimezone($timezone)))->toDateString();
+        $todayLocal = CarbonImmutable::parse($todayDateStr)->startOfDay();
 
         $statusByTime = null;
         $statusByMeter = null;
@@ -162,14 +187,25 @@ final class MaintenancePlan extends Model
         $hasTime = in_array($this->trigger, [MaintenanceTrigger::Time, MaintenanceTrigger::TimeOrMeter], true);
         $hasMeter = in_array($this->trigger, [MaintenanceTrigger::Meter, MaintenanceTrigger::TimeOrMeter], true);
 
+        if ($hasMeter && $currentMeter === null) {
+            if ($this->relationLoaded('asset')) {
+                /** @var Asset|null $loadedAsset */
+                $loadedAsset = $this->getRelation('asset');
+                $currentMeter = $loadedAsset?->current_meter;
+            } elseif ($this->asset) {
+                $currentMeter = $this->asset->current_meter;
+            }
+        }
+
         if ($hasTime) {
             $effectiveDate = $this->effectiveDueDate();
             if ($effectiveDate !== null) {
-                if ($effectiveDate->isBefore($today)) {
+                $effectiveDateOnly = CarbonImmutable::parse($effectiveDate->toDateString())->startOfDay();
+                if ($effectiveDateOnly->isBefore($todayLocal)) {
                     $statusByTime = PlanStatus::Overdue;
-                } elseif ($effectiveDate->isSameDay($today)) {
+                } elseif ($effectiveDateOnly->isSameDay($todayLocal)) {
                     $statusByTime = PlanStatus::Due;
-                } elseif ($effectiveDate->isBefore($today->addDays($this->remind_days_before + 1))) {
+                } elseif ($effectiveDateOnly->isBefore($todayLocal->addDays($this->remind_days_before + 1))) {
                     $statusByTime = PlanStatus::Soon;
                 } else {
                     $statusByTime = PlanStatus::Ok;
@@ -218,19 +254,44 @@ final class MaintenancePlan extends Model
         return $statusByMeter ?? PlanStatus::Ok;
     }
 
+    public function isOverdue(?string $timezone = null, ?int $currentMeter = null): bool
+    {
+        return $this->computedStatus(currentMeter: $currentMeter, timezone: $timezone) === PlanStatus::Overdue;
+    }
+
+    public function isDueSoon(?string $timezone = null, ?int $currentMeter = null): bool
+    {
+        return in_array(
+            $this->computedStatus(currentMeter: $currentMeter, timezone: $timezone),
+            [PlanStatus::Due, PlanStatus::Soon],
+            true
+        );
+    }
+
     /**
      * Hitung next_due_on dari basis waktu (BR-AST-010).
      */
-    public function calculateNextDueDate(?CarbonImmutable $baseDate = null): ?CarbonImmutable
+    public function calculateNextDueDate(?CarbonImmutable $baseDate = null, ?string $timezone = null): ?CarbonImmutable
     {
         if (! in_array($this->trigger, [MaintenanceTrigger::Time, MaintenanceTrigger::TimeOrMeter], true)) {
             return null;
         }
 
-        $base = $baseDate
-            ?? $this->last_done_on
-            ?? $this->asset->purchase_date
-            ?? ($this->created_at ? CarbonImmutable::parse($this->created_at)->startOfDay() : CarbonImmutable::today());
+        $base = $baseDate ?? $this->last_done_on;
+        if ($base === null) {
+            $assetPurchaseDate = $this->relationLoaded('asset')
+                ? $this->asset?->purchase_date
+                : $this->asset?->purchase_date;
+
+            if ($assetPurchaseDate !== null) {
+                $base = $assetPurchaseDate;
+            } else {
+                $tz = $this->resolveTimezone($timezone);
+                $base = $this->created_at
+                    ? CarbonImmutable::parse($this->created_at->setTimezone($tz)->toDateString())->startOfDay()
+                    : CarbonImmutable::parse(CarbonImmutable::now($tz)->toDateString())->startOfDay();
+            }
+        }
 
         $val = $this->interval_value ?? 1;
 
@@ -252,7 +313,10 @@ final class MaintenancePlan extends Model
             return null;
         }
 
-        $base = $baseMeter ?? $this->last_done_meter ?? $this->asset->current_meter ?? 0;
+        $base = $baseMeter ?? $this->last_done_meter;
+        if ($base === null) {
+            $base = $this->asset->current_meter ?? 0;
+        }
 
         return $base + ($this->meter_interval ?? 0);
     }

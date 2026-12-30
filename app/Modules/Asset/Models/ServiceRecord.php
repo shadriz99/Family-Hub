@@ -12,6 +12,8 @@ use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Spatie\MediaLibrary\HasMedia;
+use Spatie\MediaLibrary\InteractsWithMedia;
 
 /**
  * @property string $id
@@ -38,10 +40,11 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * @property-read Vendor|null $vendor
  * @property-read AssetDocument|null $warrantyDocument
  */
-final class ServiceRecord extends Model
+final class ServiceRecord extends Model implements HasMedia
 {
     use BelongsToHousehold;
     use HasUlids;
+    use InteractsWithMedia;
     use SoftDeletes;
 
     protected $table = 'ast_service_records';
@@ -80,6 +83,13 @@ final class ServiceRecord extends Model
             'updated_at' => 'immutable_datetime',
             'deleted_at' => 'immutable_datetime',
         ];
+    }
+
+    public function registerMediaCollections(): void
+    {
+        $this->addMediaCollection('attachments')
+            ->useDisk('asset_media')
+            ->acceptsMimeTypes(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
     }
 
     /**

@@ -41,7 +41,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * @property CarbonImmutable|null $updated_at
  * @property CarbonImmutable|null $deleted_at
  * @property-read Household $household
- * @property-read Account $account
+ * @property-read Account|null $account
  * @property-read Account|null $toAccount
  * @property-read Category|null $category
  * @property-read PlannedItem|null $plannedItem

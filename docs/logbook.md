@@ -1554,6 +1554,42 @@ Logbook ini mencatat pekerjaan aktual, bukan daftar fitur yang diasumsikan seles
   - `git diff --check`: Bersih.
   - `vendor/bin/pint --test` & `vendor/bin/phpstan analyse`: Gagal hanya pada file PHP/migrasi pra-ada di luar batch UI ini (`TwoFactorAuthenticationTest.php`, `DailyDigestService.php`, `TwoFactorAuthService.php`, `Transactions/Form.php`, `RollRecurringTasksCommand.php`, dan migrasi `2026_11_12_*`).
 
+### LOG-082 - Tuning Produksi Odroid-C2 & Transisi Runtime ke FrankenPHP + Laravel Octane (2026-12-07)
+
+- **Task / Cakupan:** CORE-02 (optimasi runtime produksi di Odroid-C2 ARM64, 1.9 GiB RAM, tanpa rewrite stack).
+- **Perubahan yang Dilakukan:**
+  1. *Backup Pra-Migrasi:* Salinan cadangan di luar repo dibuat di `/root/family-hub-env.bak` (`chmod 600`) dan `/root/family-hub-db.bak.sqlite` (via `sqlite3 .backup`, `chmod 600`).
+  2. *Instalasi & Hardening Laravel Octane:*
+     - Memasang `laravel/octane` `^2.26` (`v2.26.0`, bersama `laminas/laminas-diactoros` `3.10.1` dan `symfony/psr-http-message-bridge` `8.2.0`) via Composer.
+     - Mempublikasikan `config/octane.php` (`server` default `frankenphp`, menambahkan `\App\Core\Support\HouseholdContext::class` ke `flush`), menyalin `public/frankenphp-worker.php`, dan menambahkan `OCTANE_SERVER=frankenphp` ke `.env.example`.
+     - Mengubah binding `HouseholdContext`, `CalendarAggregator`, `AlertAggregator`, `DashboardManager`, dan `HouseholdExportService` di `app/Providers/AppServiceProvider.php` dari `singleton()` menjadi `scoped()` untuk mencegah kebocoran konteks tenant/container antar-request di worker persisten.
+  3. *Instalasi FrankenPHP & Tuning INI:*
+     - Memasang biner statis ARM64 FrankenPHP `v1.14.1` (PHP `8.6.0` ZTS, Caddy `v2.11.9`) ke `/usr/local/bin/frankenphp`.
+     - Menambahkan `/etc/frankenphp/php.d/99-family-hub.ini` (`memory_limit=128M`, `upload_max_filesize=30M`, `post_max_size=32M`, OPcache aktif 64M, `opcache.validate_timestamps=0`, `opcache.jit=0`).
+  4. *Konfigurasi Caddyfile, Systemd, Queue Cron, Sysctl, & Fallback:*
+     - Membuat `/etc/frankenphp/Caddyfile` dengan `trusted_proxies static 127.0.0.1 ::1` (menjaga `X-Forwarded-Proto: https` dari Cloudflare Tunnel), `request_body { max_size 30MB }`, blokir `404` untuk dotfiles (kecuali `/.well-known/*`, memakai matcher path/not-path agar kompatibel dengan Go RE2) dan file SQLite, kompresi `zstd br gzip`, header immutable `public, max-age=31536000, immutable` untuk `/build/*`, dan `php_server` menuju `public/frankenphp-worker.php`.
+     - Menyetel `.env` produksi (`APP_ENV=production`, `APP_DEBUG=false`, `OCTANE_SERVER=frankenphp`), menyiapkan `storage/app/frankenphp/{config,data}` milik `www-data`, dan menjalankan `php artisan optimize` sebagai `www-data`.
+     - Menetapkan `/etc/sysctl.d/99-family-hub.conf` dan `/etc/sysctl.conf` (`vm.swappiness=10`, `vm.vfs_cache_pressure=50`).
+     - Mengganti daemon `family-hub-worker.service` dengan `/etc/cron.d/family-hub-queue` (`flock -n /tmp/family-hub-queue.lock` + `queue:work --stop-when-empty --tries=3 --max-time=50 --memory=64`).
+     - Menyelaraskan fallback Nginx (`worker_processes 1;`) dan PHP-FPM 8.5 (`pm=ondemand`, `pm.max_children=4`, `pm.process_idle_timeout=10s`, `pm.max_requests=500`, `/etc/php/8.5/fpm/conf.d/99-family-hub.ini`), lalu menonaktifkan `nginx.service` dan `php8.5-fpm.service`.
+     - Mengaktifkan `family-hub-octane.service` (`--host=0.0.0.0 --port=80 --workers=2 --max-requests=500 --caddyfile=/etc/frankenphp/Caddyfile`, `Restart=always`).
+- **Verifikasi & Benchmark:**
+  - *Test & Static Checks (dijalankan dengan cache bersih sebelum `artisan optimize`):*
+    - `vendor/bin/pint --test app/Providers/AppServiceProvider.php config/octane.php`: Lulus.
+    - `vendor/bin/phpstan analyse app/Providers/AppServiceProvider.php --no-progress`: Lulus (0 error).
+    - `php artisan test`: **459 passed**, **2 failed** pra-ada yang tidak terkait Octane/scoped bindings (`Tests\Feature\HouseholdBootstrapTest:37` mengharapkan `'2026-10-26'` vs `'2026-10-25'`, dan `Tests\Feature\SchedulerAndDailyDigestTest:142` tanpa `travelTo` pada `2026-12-07` menghasilkan `'2027-01-01'` alih-alih `'2026-12-01'`). Dicatat ke `P-23`.
+  - *Validasi Layanan & Endpoint:*
+    - `frankenphp validate --config /etc/frankenphp/Caddyfile --adapter caddyfile`: `Valid configuration`.
+    - Dry-run pada `127.0.0.1:8080` dan cutover produksi `:80` sukses (`php artisan octane:status` running; `ss -tlnp` `:80` oleh `frankenphp`).
+    - Endpoint lokal: `/up` → `200`, `/login` → `200` (CSRF + Livewire snapshot), `/.env` → `404`, `/database.sqlite` → `404`, `/build/assets/app-CFG10AYD.css` → `200` (`Cache-Control: public, max-age=31536000, immutable`).
+    - Endpoint publik HTTPS (`https://familyhub.digitizer.web.id`): `/up` → `200` (`1.559s`), `/login` → `200` (`0.551s`), seluruh asset/form URL menggunakan skema `https://`.
+  - *Perbandingan Latensi Lokal (warmed 3×) & RSS:*
+    - Sebelum (Nginx + PHP-FPM + queue daemon): `/up` `134–142 ms`, `/login` `128–133 ms`, total RSS ~`180.7 MB` (`php-fpm` ~`115.7 MB`, `nginx` ~`12.0 MB`, `queue:work` ~`53.0 MB`).
+    - Sesudah (FrankenPHP + Octane `--workers=2` + cron queue): `/up` **`12.3–13.2 ms`** (~11× lebih cepat), `/login` **`30.8–32.7 ms`** (~4.1× lebih cepat), total RSS ~`234.4 MB` (`frankenphp` ~`159.7 MB`, `artisan octane:frankenphp` ~`74.7 MB`, idle queue `0 MB`). *(Catatan: menurunkan `--workers=1` bila perlu dapat menghemat RAM lebih lanjut untuk 2 pengguna).*
+- **Tinjauan Dokumen Struktural (`development-docs-sync`):**
+  - Diubah: `docs/logbook.md`, `docs/runbook/deploy.md`, `docs/development-plan.md`, `docs/00-MASTERPLAN.md`, `docs/pending.md`.
+  - Tidak terdampak: `docs/01-MODULE-FINANCE.md`, `docs/02-MODULE-ORGANIZER.md`, `docs/03-MODULE-ASSET.md`, `docs/04-IMPROVEMENT-PLAN.md`, `docs/runbook/backup-restore.md`, `docs/uat-go-live.md`, `docs/adr/*` (ditandai di `P-23` untuk keputusan ADR formal oleh reviewer).
+
 ## Aturan pembaruan berikutnya
 
 1. Tambahkan entri baru dengan tanggal dan ID `LOG-NNN`; sertakan task ID resmi (`CORE-*`, `FIN-*`, `ORG-*`, `AST-*`, `IMP-*`) jika relevan.

@@ -79,12 +79,22 @@ final class ReminderService
                 }
                 $reminder->save();
 
-                // Determine recipients
+                // Determine recipients (must belong to household and not be disabled)
+                $memberUserIds = $household->members()->pluck('user_id');
                 if ($recipientUserId !== null) {
-                    $recipients = User::query()->whereKey($recipientUserId)->get();
+                    if (! $memberUserIds->contains($recipientUserId)) {
+                        $recipients = User::query()->whereRaw('1 = 0')->get();
+                    } else {
+                        $recipients = User::query()
+                            ->whereKey($recipientUserId)
+                            ->whereNull('disabled_at')
+                            ->get();
+                    }
                 } else {
-                    $memberUserIds = $household->members()->pluck('user_id');
-                    $recipients = User::query()->whereIn('id', $memberUserIds)->get();
+                    $recipients = User::query()
+                        ->whereIn('id', $memberUserIds)
+                        ->whereNull('disabled_at')
+                        ->get();
                 }
 
                 $recipientIds = $recipients->pluck('id')->all();
@@ -92,7 +102,7 @@ final class ReminderService
                 // Cancel pending deliveries for users no longer in the audience
                 $reminder->deliveries()
                     ->where('status', ReminderDeliveryStatus::Pending)
-                    ->whereNotIn('recipient_user_id', $recipientIds)
+                    ->when($recipientIds !== [], fn ($q) => $q->whereNotIn('recipient_user_id', $recipientIds))
                     ->get()
                     ->each(fn (ReminderDelivery $d) => $d->markCancelled());
 
@@ -232,11 +242,38 @@ final class ReminderService
         foreach ($dueDeliveries as $delivery) {
             $household = $delivery->household;
 
-            if ($household === null) {
+            if ($household === null || $household->trashed()) {
+                $delivery->markCancelled();
                 continue;
             }
 
             $this->householdContext->runInContext($household, function () use ($delivery, $nowUtc, $sender, &$stats): void {
+                $delivery->loadMissing(['reminder', 'recipient.pushSubscriptions']);
+
+                $reminder = $delivery->reminder;
+                $recipient = $delivery->recipient;
+
+                if ($reminder === null || $reminder->status !== ReminderStatus::Scheduled || $recipient === null || $recipient->isDisabled()) {
+                    $delivery->markCancelled();
+
+                    return;
+                }
+
+                // Atomic claim to prevent double delivery across concurrent scheduler/worker runs
+                $claimed = ReminderDelivery::withoutGlobalScopes()
+                    ->where('id', $delivery->getKey())
+                    ->where('status', ReminderDeliveryStatus::Pending)
+                    ->where(function ($query) use ($nowUtc): void {
+                        $query->whereNull('next_attempt_at')
+                            ->orWhere('next_attempt_at', '<=', $nowUtc);
+                    })
+                    ->update(['next_attempt_at' => $nowUtc->addMinutes(5)]);
+
+                if ($claimed === 0) {
+                    return;
+                }
+
+                $delivery->refresh();
                 $delivery->loadMissing(['reminder', 'recipient.pushSubscriptions']);
 
                 try {
@@ -245,10 +282,7 @@ final class ReminderService
                     if ($sender !== null) {
                         $success = (bool) $sender($delivery);
                     } else {
-                        $recipient = $delivery->recipient;
-                        if ($recipient !== null) {
-                            $recipient->notify(new ReminderNotification($delivery));
-                        }
+                        $recipient->notify(new ReminderNotification($delivery));
                     }
 
                     if ($success) {

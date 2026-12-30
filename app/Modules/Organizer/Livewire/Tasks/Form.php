@@ -13,12 +13,18 @@ use App\Modules\Organizer\Enums\TaskPriority;
 use App\Modules\Organizer\Enums\TaskReminderOffset;
 use App\Modules\Organizer\Models\Task;
 use App\Modules\Organizer\Models\TaskItem;
+use App\Modules\Organizer\Services\OrganizerReminderSyncService;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 final class Form extends Component
 {
+    #[Locked]
     public ?string $taskId = null;
     public string $title = '';
     public ?string $description = null;
@@ -40,7 +46,12 @@ final class Form extends Component
     public function mount(?string $id = null): void
     {
         if ($id !== null) {
-            $task = Task::query()->with('items')->findOrFail($id);
+            $household = app(HouseholdContext::class)->current();
+            $task = Task::query()
+                ->where('household_id', $household->id)
+                ->with('items')
+                ->findOrFail($id);
+
             $this->taskId = $task->id;
             $this->title = $task->title;
             $this->description = $task->description;
@@ -91,18 +102,48 @@ final class Form extends Component
 
     public function save(): void
     {
-        $this->validate([
-            'title' => ['required', 'string', 'max:150'],
-            'description' => ['nullable', 'string'],
-            'due_date' => ['nullable', 'date'],
-            'due_time' => ['nullable', 'string'],
-            'priority' => ['required', 'in:low,normal,high'],
-            'expense_estimate' => ['nullable', 'integer', 'min:0'],
-        ]);
-
         /** @var User $user */
         $user = auth()->user();
         $household = app(HouseholdContext::class)->current();
+
+        // Normalize empty strings from selects/inputs to null
+        $this->assignee_user_id = $this->assignee_user_id !== '' ? $this->assignee_user_id : null;
+        $this->due_date = $this->due_date !== '' ? $this->due_date : null;
+        $this->due_time = $this->due_time !== '' ? $this->due_time : null;
+        $this->customRrule = $this->customRrule !== '' ? $this->customRrule : null;
+        $this->reminder_offset = $this->reminder_offset !== '' ? $this->reminder_offset : null;
+        $this->expense_category_id = $this->expense_category_id !== '' ? $this->expense_category_id : null;
+
+        $rules = [
+            'title' => ['required', 'string', 'max:150'],
+            'description' => ['nullable', 'string'],
+            'assignee_user_id' => [
+                'nullable',
+                'string',
+                Rule::exists('household_members', 'user_id')->where('household_id', $household->id),
+            ],
+            'due_date' => ['nullable', 'date'],
+            'due_time' => ['nullable', 'string', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
+            'priority' => ['required', Rule::enum(TaskPriority::class)],
+            'recurrencePreset' => ['nullable', 'in:none,daily,weekly,monthly,yearly,custom'],
+            'customRrule' => ['nullable', 'string', 'max:255'],
+            'reminder_offset' => ['nullable', 'string', Rule::enum(TaskReminderOffset::class)],
+            'expense_estimate' => ['nullable', 'integer', 'min:0'],
+        ];
+
+        if (config('modules.finance', false)) {
+            $rules['expense_category_id'] = [
+                'nullable',
+                'string',
+                Rule::exists('fin_categories', 'id')
+                    ->where('household_id', $household->id)
+                    ->whereNull('deleted_at'),
+            ];
+        } else {
+            $rules['expense_category_id'] = ['nullable', 'string'];
+        }
+
+        $this->validate($rules);
 
         $rrule = match ($this->recurrencePreset) {
             'daily' => 'FREQ=DAILY',
@@ -114,47 +155,58 @@ final class Form extends Component
         };
 
         if ($this->taskId !== null) {
-            // Update existing
-            $task = Task::query()->findOrFail($this->taskId);
-            $task->title = $this->title;
-            $task->description = $this->description;
-            $task->assignee_user_id = $this->assignee_user_id;
-            $task->due_date = $this->due_date ? CarbonImmutable::parse($this->due_date) : null;
-            $task->due_time = $this->due_time;
-            $task->priority = TaskPriority::from($this->priority);
-            $task->rrule = $rrule;
-            $task->rotate_assignee = $this->rotate_assignee;
-            $task->reminder_offset = $this->reminder_offset ? TaskReminderOffset::from($this->reminder_offset) : null;
-            $task->expense_on_complete = $this->expense_on_complete;
-            $task->expense_estimate = $this->expense_estimate;
-            $task->expense_category_id = $this->expense_category_id;
-            $task->save();
+            DB::transaction(function () use ($household, $user, $rrule): void {
+                // Update existing (strictly scoped to household)
+                /** @var Task $task */
+                $task = Task::query()
+                    ->where('household_id', $household->id)
+                    ->findOrFail($this->taskId);
 
-            // Sync checklist items
-            $existingIds = [];
-            foreach ($this->items as $idx => $itemData) {
-                if (trim($itemData['text']) === '') {
-                    continue;
+                $tz = $household->timezone ?: 'Asia/Jakarta';
+                $task->title = $this->title;
+                $task->description = $this->description;
+                $task->assignee_user_id = $this->assignee_user_id;
+                $task->due_date = $this->due_date ? CarbonImmutable::parse($this->due_date, $tz) : null;
+                $task->due_time = $this->due_time;
+                $task->priority = TaskPriority::from($this->priority);
+                $task->rrule = ! empty($rrule) ? $rrule : null;
+                if ($task->rrule !== null && ($task->series_id === null || $task->series_id === '')) {
+                    $task->series_id = (string) Str::ulid();
                 }
-                if (! empty($itemData['id'])) {
-                    $item = TaskItem::query()->find($itemData['id']);
-                    if ($item !== null) {
+                $task->rotate_assignee = $this->rotate_assignee;
+                $task->reminder_offset = $this->reminder_offset !== null ? TaskReminderOffset::from($this->reminder_offset) : null;
+                $task->expense_on_complete = $this->expense_on_complete;
+                $task->expense_estimate = $this->expense_estimate;
+                $task->expense_category_id = $this->expense_category_id;
+                $task->save();
+
+                // Sync checklist items strictly scoped to this task
+                $existingIds = [];
+                foreach ($this->items as $idx => $itemData) {
+                    if (trim($itemData['text']) === '') {
+                        continue;
+                    }
+                    if (! empty($itemData['id'])) {
+                        /** @var TaskItem $item */
+                        $item = $task->items()->whereKey($itemData['id'])->firstOrFail();
                         $item->text = trim($itemData['text']);
                         $item->sort_order = $idx + 1;
                         $item->save();
                         $existingIds[] = $item->id;
+                    } else {
+                        $newItem = new TaskItem();
+                        $newItem->task_id = $task->id;
+                        $newItem->text = trim($itemData['text']);
+                        $newItem->is_done = false;
+                        $newItem->sort_order = $idx + 1;
+                        $newItem->save();
+                        $existingIds[] = $newItem->id;
                     }
-                } else {
-                    $newItem = new TaskItem();
-                    $newItem->task_id = $task->id;
-                    $newItem->text = trim($itemData['text']);
-                    $newItem->is_done = false;
-                    $newItem->sort_order = $idx + 1;
-                    $newItem->save();
-                    $existingIds[] = $newItem->id;
                 }
-            }
-            TaskItem::query()->where('task_id', $task->id)->whereNotIn('id', $existingIds)->delete();
+                $task->items()->whereNotIn('id', $existingIds)->delete();
+
+                app(OrganizerReminderSyncService::class)->syncTaskReminder($task, $household, $user);
+            });
         } else {
             // Create new
             app(CreateTask::class)->handle($user, [

@@ -35,6 +35,12 @@
         <a href="{{ route('assets.vendors') }}" class="rounded-lg px-3.5 py-1.5 text-sm font-medium text-[#637067] hover:bg-current/5 dark:text-[#637067]">
             <x-heroicon-o-user class="mr-1 inline-block size-4 align-text-bottom" /> Vendor / Teknisi
         </a>
+        <a href="{{ route('assets.locations') }}" class="rounded-lg px-3.5 py-1.5 text-sm font-medium text-[#637067] hover:bg-current/5 dark:text-[#637067]">
+            <x-heroicon-o-map-pin class="mr-1 inline-block size-4 align-text-bottom" /> Lokasi
+        </a>
+        <a href="{{ route('assets.categories') }}" class="rounded-lg px-3.5 py-1.5 text-sm font-medium text-[#637067] hover:bg-current/5 dark:text-[#637067]">
+            <x-heroicon-o-tag class="mr-1 inline-block size-4 align-text-bottom" /> Kategori
+        </a>
     </div>
 
     {{-- Tabs Terbuka vs Selesai --}}

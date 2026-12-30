@@ -51,7 +51,7 @@ final class SendDailyDigestCommand extends Command
                 }
 
                 // Check time window if not forced
-                if (! $force && ! $this->matchesTimeWindow($user, $localNow)) {
+                if (! $force && ! $this->matchesTimeString($user->daily_digest_time ?: '07:00:00', $localNow)) {
                     $skippedCount++;
                     continue;
                 }
@@ -64,6 +64,19 @@ final class SendDailyDigestCommand extends Command
                     $skippedCount++;
                 }
             }
+
+            // Independently dispatch shared household group digest based on household group_digest_time
+            if ($targetUserId === null
+                && ! empty($household->telegram_group_chat_id)
+                && in_array($household->telegram_digest_target ?: 'dm', ['group', 'both'], true)) {
+                $groupTime = $household->group_digest_time ?: '07:00:00';
+                if ($force || $this->matchesTimeString($groupTime, $localNow)) {
+                    if ($digestService->sendToHouseholdGroup($household, $now, $force)) {
+                        $this->line("Sent group daily digest for household {$household->name}");
+                        $sentCount++;
+                    }
+                }
+            }
         }
 
         $this->info("Daily Digest finished: {$sentCount} sent, {$skippedCount} skipped/suppressed.");
@@ -72,13 +85,12 @@ final class SendDailyDigestCommand extends Command
     }
 
     /**
-     * Checks if local current time is within +/- 15 minutes of the user's daily digest time.
+     * Checks if local current time is within +/- 15 minutes of a target HH:MM(:SS) string.
      */
-    private function matchesTimeWindow(User $user, CarbonImmutable $localNow): bool
+    private function matchesTimeString(string $digestTimeStr, CarbonImmutable $localNow): bool
     {
-        $digestTimeStr = $user->daily_digest_time ?: '07:00:00';
         $parts = explode(':', $digestTimeStr);
-        $hour = (int) ($parts[0] ?? 7);
+        $hour = (int) $parts[0];
         $minute = (int) ($parts[1] ?? 0);
 
         $targetLocal = $localNow->setTime($hour, $minute, 0);

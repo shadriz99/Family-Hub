@@ -1,0 +1,89 @@
+name: Build Android TWA APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'App version name (e.g. 1.0.0)'
+        required: false
+        default: '1.0.0'
+      version_code:
+        description: 'Integer Android versionCode'
+        required: false
+        default: '1'
+
+jobs:
+  build-twa:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Bubblewrap CLI
+        run: npm install -g @bubblewrap/cli
+
+      - name: Decode or generate Android signing keystore
+        working-directory: twa
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > android.keystore
+          else
+            echo "No ANDROID_KEYSTORE_BASE64 secret provided — generating ephemeral debug-signed keystore."
+            keytool -genkeypair -v -keystore android.keystore -alias familyhub \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "${KEYSTORE_PASSWORD:-familyhub123}" \
+              -keypass "${KEY_PASSWORD:-familyhub123}" \
+              -dname "CN=Family Hub, OU=Household, O=Digitizer, L=Jakarta, ST=DKI, C=ID"
+          fi
+          echo "=== SHA-256 Fingerprint (copy into ANDROID_TWA_SHA256_FINGERPRINT in .env) ==="
+          keytool -list -v -keystore android.keystore -alias familyhub \
+            -storepass "${KEYSTORE_PASSWORD:-familyhub123}" | grep "SHA256:"
+
+      - name: Build signed APK via Bubblewrap
+        working-directory: twa
+        env:
+          BUBBLEWRAP_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'familyhub123' }}
+          BUBBLEWRAP_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'familyhub123' }}
+          VERSION_NAME: ${{ github.event.inputs.version_name || '1.0.0' }}
+          VERSION_CODE: ${{ github.event.inputs.version_code || '1' }}
+        run: |
+          node -e "
+            const fs = require('fs');
+            const m = JSON.parse(fs.readFileSync('twa-manifest.json', 'utf8'));
+            m.appVersionName = process.env.VERSION_NAME;
+            m.appVersionCode = parseInt(process.env.VERSION_CODE, 10) || 1;
+            fs.writeFileSync('twa-manifest.json', JSON.stringify(m, null, 2));
+          "
+          mkdir -p "$HOME/.bubblewrap"
+          cat > "$HOME/.bubblewrap/config.json" <<EOF
+          {
+            "jdkPath": "${JAVA_HOME}",
+            "androidSdkPath": "${ANDROID_HOME}"
+          }
+          EOF
+          bubblewrap update --skipVersionUpgrade
+          bubblewrap build --skipPwaValidation
+
+      - name: Upload signed APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: family-hub-android-twa-${{ github.event.inputs.version_name || '1.0.0' }}
+          path: |
+            twa/app-release-signed.apk
+            twa/app-release-bundle.aab
+          if-no-files-found: error

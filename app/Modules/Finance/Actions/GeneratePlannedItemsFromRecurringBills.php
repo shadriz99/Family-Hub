@@ -33,7 +33,6 @@ final class GeneratePlannedItemsFromRecurringBills
             $horizonPeriod = $resolver->next($horizonPeriod);
         }
 
-        $horizonEnd = $horizonPeriod->end->toDateString();
         $horizonStartDate = $currentPeriod->start;
         $horizonEndDate = $horizonPeriod->end;
 
@@ -64,12 +63,15 @@ final class GeneratePlannedItemsFromRecurringBills
         CarbonImmutable $horizonEnd
     ): int {
         return DB::transaction(function () use ($bill, $household, $resolver, $horizonStart, $horizonEnd): int {
+            $tz = $household->timezone ?: 'Asia/Jakarta';
+            $todayStr = CarbonImmutable::now($tz)->toDateString();
+
             // If bill is deactivated: cancel future planned items
             if (! $bill->is_active) {
                 PlannedItem::query()
                     ->where('source_type', PlannedSource::RecurringBill)
                     ->where('source_id', $bill->id)
-                    ->where('due_date', '>=', now()->toDateString())
+                    ->where('due_date', '>=', $todayStr)
                     ->where('status', PlannedStatus::Planned)
                     ->update([
                         'status' => PlannedStatus::Cancelled,
@@ -102,7 +104,7 @@ final class GeneratePlannedItemsFromRecurringBills
                 $dueDateStr = $dueDate->toDateString();
                 $period = $resolver->forDate($dueDate)->key;
 
-                $existing = PlannedItem::query()
+                $existing = PlannedItem::withTrashed()
                     ->where('household_id', $household->id)
                     ->where('source_type', PlannedSource::RecurringBill)
                     ->where('source_id', $bill->id)
@@ -125,8 +127,8 @@ final class GeneratePlannedItemsFromRecurringBills
                     $item->save();
 
                     $createdCount++;
-                } else {
-                    // BR-FIN-022: Only update if status is Planned
+                } elseif (! $existing->trashed()) {
+                    // BR-FIN-022: Only update if active and status is Planned
                     if ($existing->status === PlannedStatus::Planned) {
                         $existing->name = $bill->name;
                         $existing->direction = $bill->direction;

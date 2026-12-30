@@ -42,7 +42,9 @@ final class OrganizerSummaryWidget implements DashboardWidget
     {
         return app(HouseholdContext::class)->runInContext($household, function () use ($household): View|string {
             try {
-                $todayStr = CarbonImmutable::now()->toDateString();
+                $tz = $household->timezone ?: 'Asia/Jakarta';
+                $today = CarbonImmutable::now($tz);
+                $todayStr = $today->toDateString();
 
                 $todayTasks = Task::query()
                     ->where('household_id', $household->id)
@@ -59,7 +61,7 @@ final class OrganizerSummaryWidget implements DashboardWidget
                 $upcomingEvents = Event::query()
                     ->where('household_id', $household->id)
                     ->where('start_date', '>=', $todayStr)
-                    ->where('start_date', '<=', CarbonImmutable::now()->addDays(7)->toDateString())
+                    ->where('start_date', '<=', $today->addDays(7)->toDateString())
                     ->count();
 
                 return view('modules.organizer.widgets.summary', [

@@ -10,6 +10,7 @@ use App\Modules\Finance\Console\Commands\ApplyPeriodSettingsCommand;
 use App\Modules\Finance\Console\Commands\GeneratePlannedItemsCommand;
 use App\Modules\Finance\Console\Commands\MarkOverduePlannedItemsCommand;
 use App\Modules\Finance\Console\Commands\TelegramPollCommand;
+use App\Modules\Finance\Console\Commands\TelegramWebhookCommand;
 use App\Modules\Finance\Contracts\FinanceGateway;
 use App\Modules\Finance\Events\TransactionDeleted;
 use App\Modules\Finance\Events\TransactionRecorded;
@@ -74,6 +75,7 @@ final class FinanceServiceProvider extends ServiceProvider
                 MarkOverduePlannedItemsCommand::class,
                 ApplyPeriodSettingsCommand::class,
                 TelegramPollCommand::class,
+                TelegramWebhookCommand::class,
             ]);
         }
 

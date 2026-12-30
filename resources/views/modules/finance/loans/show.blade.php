@@ -10,7 +10,7 @@
                 </span>
             </div>
             <h1 class="mt-1 text-xl sm:text-2xl font-black tracking-tight text-[#263c32] dark:text-[#f3f1e8]">{{ $loan->name }}</h1>
-            <p class="text-xs sm:text-sm text-current/60">Pihak: <span class="font-bold text-current/80">{{ $loan->counterparty }}</span> &bull; Kategori: {{ $loan->category->name }}</p>
+            <p class="text-xs sm:text-sm text-current/60">Pihak: <span class="font-bold text-current/80">{{ $loan->counterparty }}</span> &bull; Kategori: {{ $loan->category?->name ?? '-' }}</p>
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
@@ -28,6 +28,14 @@
                 <span>Edit Pinjaman</span>
             </a>
 
+            <button wire:click="deleteLoan"
+                    wire:confirm="Yakin ingin menghapus pinjaman '{{ $loan->name }}'? Jadwal cicilan yang belum dibayar akan ikut dihapus."
+                    class="inline-flex items-center gap-1.5 rounded-2xl border border-rose-500/20 bg-rose-500/10 px-3.5 py-2 text-xs sm:text-sm font-bold text-[#ad3f45] dark:text-[#ffafb1] hover:bg-rose-500/20 {{ $hasRecordedPayments ? 'opacity-60' : '' }}"
+                    title="{{ $hasRecordedPayments ? 'Pinjaman dengan transaksi tercatat tidak dapat dihapus langsung' : 'Hapus Pinjaman' }}">
+                <x-heroicon-o-trash class="size-4" />
+                <span>Hapus</span>
+            </button>
+
             <a href="{{ route('finance.loans.index') }}" class="text-xs font-bold text-current/60 hover:underline px-2">
                 &larr; Kembali
             </a>
@@ -35,8 +43,14 @@
     </div>
 
     @if (session()->has('message'))
-        <div class="rounded-2xl bg-[#28543e] dark:bg-[#bad6ae]/10 p-4 text-xs sm:text-sm font-semibold text-[#28543e] dark:text-[#bad6ae]">
+        <div class="rounded-2xl bg-[#28543e]/10 dark:bg-[#bad6ae]/10 p-4 text-xs sm:text-sm font-semibold text-[#28543e] dark:text-[#bad6ae]">
             {{ session('message') }}
+        </div>
+    @endif
+
+    @if (session()->has('error'))
+        <div class="rounded-2xl border border-rose-500/20 bg-rose-500/10 p-4 text-xs sm:text-sm font-semibold text-[#ad3f45] dark:text-[#ffafb1]">
+            {{ session('error') }}
         </div>
     @endif
 
@@ -97,38 +111,69 @@
 
         <div class="divide-y divide-current/5">
             @foreach($installments as $item)
-                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between p-4 gap-2">
-                    <div class="flex items-center gap-3">
-                        <span class="flex size-7 shrink-0 items-center justify-center rounded-lg bg-current/10 font-bold text-xs text-current/70">
+                @php
+                    $isPartial = $item->status->value === 'partial' || ($item->paid_amount > 0 && $item->paid_amount < $item->amount);
+                    $partialPct = $item->amount > 0 ? min(100, round(($item->paid_amount / $item->amount) * 100)) : 0;
+                @endphp
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between p-4 gap-3">
+                    <div class="flex items-start gap-3 flex-1 min-w-0">
+                        <span class="flex size-7 shrink-0 items-center justify-center rounded-lg bg-current/10 font-bold text-xs text-current/70 mt-0.5">
                             {{ $item->sequence }}
                         </span>
-                        <div>
+                        <div class="min-w-0 flex-1">
                             <div class="text-sm font-bold text-[#263c32] dark:text-[#f3f1e8]">
                                 {{ $item->name }}
                             </div>
                             <div class="text-xs text-current/60">
                                 Jatuh tempo: {{ $item->due_date->translatedFormat('d M Y') }}
                                 @if($item->paid_before_tracking)
-                                    <span class="ml-1 text-[10px] text-[#28543e] font-semibold">(Dibayar sebelum pencatatan)</span>
+                                    <span class="ml-1 text-[10px] text-[#28543e] dark:text-[#bad6ae] font-semibold">(Dibayar sebelum pencatatan)</span>
                                 @endif
                                 @if($item->status_reason)
                                     <span class="ml-1 text-[10px] italic text-current/50">&bull; {{ $item->status_reason }}</span>
                                 @endif
                             </div>
+
+                            {{-- Partial payment progress bar --}}
+                            @if($isPartial)
+                                <div class="mt-2 max-w-xs space-y-1">
+                                    <div class="flex items-center justify-between text-[11px] font-semibold text-[#87571f] dark:text-[#edc48b]">
+                                        <span>Terbayar <x-money :amount="$item->paid_amount" /> / <x-money :amount="$item->amount" /></span>
+                                        <span>{{ $partialPct }}%</span>
+                                    </div>
+                                    <div class="h-1.5 w-full overflow-hidden rounded-full bg-current/10">
+                                        <div class="h-full rounded-full bg-amber-500 transition-all" style="width: {{ $partialPct }}%"></div>
+                                    </div>
+                                </div>
+                            @endif
+
+                            {{-- Linked Finance transactions --}}
+                            @if($item->transactions->isNotEmpty())
+                                <div class="mt-2 flex flex-wrap items-center gap-1.5">
+                                    @foreach($item->transactions as $tx)
+                                        <a href="{{ route('finance.transactions.show', $tx->id) }}"
+                                           class="inline-flex items-center gap-1 rounded-lg border border-[#28543e]/20 dark:border-[#bad6ae]/25 bg-[#28543e]/10 dark:bg-[#bad6ae]/10 px-2 py-0.5 text-[11px] font-semibold text-[#28543e] dark:text-[#bad6ae] hover:opacity-80">
+                                            <span>{{ $tx->occurred_on->translatedFormat('d M Y') }}</span>
+                                            <span>&middot;</span>
+                                            <span><x-money :amount="$tx->amount" /></span>
+                                        </a>
+                                    @endforeach
+                                </div>
+                            @endif
                         </div>
                     </div>
 
-                    <div class="flex items-center justify-between sm:justify-end gap-4 self-end sm:self-auto">
+                    <div class="flex items-center justify-between sm:justify-end gap-4 self-end sm:self-auto shrink-0">
                         <div class="text-right">
-                            <div class="text-sm font-black {{ $item->status->value === 'paid' ? 'text-[#28543e]' : 'text-[#ad3f45]' }}">
+                            <div class="text-sm font-black {{ $item->status->value === 'paid' ? 'text-[#28543e] dark:text-[#bad6ae]' : 'text-[#ad3f45] dark:text-[#ffafb1]' }}">
                                 <x-money :amount="$item->amount" />
                             </div>
-                            <span class="rounded px-1.5 py-0.2 text-[10px] font-bold {{ $item->status->value === 'paid' ? 'bg-[#28543e]/10 dark:bg-[#bad6ae]/15 text-[#28543e]' : ($item->status->value === 'partial' ? 'bg-amber-500/10 text-[#87571f]' : ($item->status->value === 'cancelled' ? 'bg-current/10 text-current/50' : 'bg-blue-500/10 text-blue-600')) }}">
+                            <span class="rounded px-1.5 py-0.5 text-[10px] font-bold {{ $item->status->value === 'paid' ? 'bg-[#28543e]/10 dark:bg-[#bad6ae]/15 text-[#28543e] dark:text-[#bad6ae]' : ($item->status->value === 'partial' ? 'bg-amber-500/15 text-[#87571f] dark:text-[#edc48b]' : ($item->status->value === 'cancelled' ? 'bg-current/10 text-current/50' : 'bg-blue-500/10 text-blue-600 dark:text-blue-400')) }}">
                                 {{ $item->status->label() }}
                             </span>
                         </div>
 
-                        @if(in_array($item->status->value, ['planned', 'partial']))
+                        @if(in_array($item->status->value, ['planned', 'partial'], true))
                             <button wire:click="openPay('{{ $item->id }}')"
                                     class="rounded-xl bg-[#28543e] px-3 py-1.5 text-xs font-bold text-white dark:bg-[#bad6ae] dark:text-[#151f1b] shadow-sm hover:opacity-90 active:scale-95">
                                 Bayar

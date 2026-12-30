@@ -7,15 +7,21 @@ namespace App\Modules\Asset\Livewire\Documents;
 use App\Core\Support\HouseholdContext;
 use App\Modules\Asset\Actions\RenewDocument;
 use App\Modules\Asset\Models\AssetDocument;
+use App\Modules\Asset\Services\DocumentReminderSync;
 use App\Modules\Finance\Contracts\FinanceGateway;
+use App\Modules\Finance\Models\Transaction;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Validation\Rule;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 #[Layout('layouts.app')]
 final class Show extends Component
 {
+    #[Locked]
     public string $documentId;
 
     // Renew Modal State
@@ -32,8 +38,10 @@ final class Show extends Component
         $doc = AssetDocument::where('household_id', $household?->id)->findOrFail($document);
         $this->documentId = $doc->id;
 
-        $base = $doc->expires_on ?? CarbonImmutable::today();
-        $this->renewExpiresOn = $base->addYearNoOverflow()->toDateString();
+        $today = CarbonImmutable::parse(
+            CarbonImmutable::now($household?->timezone ?: 'Asia/Jakarta')->toDateString()
+        )->startOfDay();
+        $this->renewExpiresOn = RenewDocument::defaultNextExpiry($doc, $today)->toDateString();
         $this->renewCostPaid = $doc->renewal_cost_estimate;
         $this->newRenewalCostEstimate = $doc->renewal_cost_estimate;
         $this->renewAddToFinance = $doc->add_to_finance_plan;
@@ -52,12 +60,19 @@ final class Show extends Component
     public function saveRenewal(RenewDocument $renewDocument): mixed
     {
         $household = app(HouseholdContext::class)->currentOrNull();
-        $doc = AssetDocument::where('household_id', $household?->id)->findOrFail($this->documentId);
+        if (! $household) {
+            return null;
+        }
+
+        $doc = AssetDocument::where('household_id', $household->id)->findOrFail($this->documentId);
+
+        $this->renewAccountId = $this->renewAccountId !== '' ? $this->renewAccountId : null;
 
         $this->validate([
             'renewExpiresOn' => 'required|date',
             'renewCostPaid' => 'nullable|integer|min:0',
             'newRenewalCostEstimate' => 'nullable|integer|min:0',
+            'renewAccountId' => ['nullable', Rule::exists('fin_accounts', 'id')->where('household_id', $household->id)],
         ]);
 
         $newDoc = $renewDocument->handle(
@@ -85,10 +100,23 @@ final class Show extends Component
             ->findOrFail($this->documentId);
 
         $accountOptions = $financeGateway->accountOptions();
+        $financeEnabled = (bool) config('modules.finance', false) && Route::has('finance.transactions.show');
+        $transactionId = null;
+        if ($financeEnabled && $household !== null && class_exists(Transaction::class)) {
+            $transactionId = Transaction::query()
+                ->where('household_id', $household->id)
+                ->where('source_type', 'ast_document')
+                ->where('source_id', $doc->id)
+                ->orderByDesc('occurred_on')
+                ->value('id');
+        }
 
         return view('modules.asset.documents.show', [
             'doc' => $doc,
             'accountOptions' => $accountOptions,
+            'remindLeadDays' => DocumentReminderSync::leadDays($doc),
+            'financeEnabled' => $financeEnabled,
+            'transactionId' => is_string($transactionId) ? $transactionId : null,
         ])->layout('layouts.app', ['title' => $doc->title]);
     }
 }

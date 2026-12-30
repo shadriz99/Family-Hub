@@ -71,7 +71,10 @@ final class BudgetService
             ->where('household_id', $household->id)
             ->whereNull('parent_id')
             ->where('type', CategoryType::Expense)
-            ->whereNotIn('system_key', ['balance_adjustment', 'loan_disbursement_out'])
+            ->where(static function ($q): void {
+                $q->whereNull('system_key')
+                    ->orWhereNotIn('system_key', ['balance_adjustment', 'loan_disbursement_out']);
+            })
             ->whereNull('archived_at')
             ->orderBy('sort_order')
             ->get();
@@ -82,7 +85,9 @@ final class BudgetService
             ->get()
             ->keyBy('category_id');
 
-        return $parentCategories->map(function (Category $category) use ($period, $budgets, $totalIncome): array {
+        $spentByParent = $this->calculateSpentByParentCategories($household, $parentCategories, $period);
+
+        return $parentCategories->map(function (Category $category) use ($budgets, $totalIncome, $spentByParent): array {
             $budget = $budgets->get($category->id);
             $budgetPercentage = $budget ? $budget->percentage : 0;
 
@@ -92,7 +97,7 @@ final class BudgetService
                 $budgetAmount = $budget ? $budget->amount : 0;
             }
 
-            $spentAmount = $this->calculateSpent($category, $period);
+            $spentAmount = $spentByParent[$category->id] ?? 0;
             $remaining = $budgetAmount - $spentAmount;
             $percentage = $budgetAmount > 0 ? round(($spentAmount / $budgetAmount) * 100, 1) : 0.0;
 
@@ -107,6 +112,89 @@ final class BudgetService
                 'used_percentage' => $percentage,
             ];
         });
+    }
+
+    /**
+     * Pre-aggregates spent amounts for all parent categories (including their children and splits)
+     * in 2 aggregate SQL queries instead of N+1 per category.
+     *
+     * @param Collection<int, Category> $parentCategories
+     * @return array<string, int> Map of parent_category_id => spent_amount
+     */
+    private function calculateSpentByParentCategories(
+        Household $household,
+        Collection $parentCategories,
+        Period $period
+    ): array {
+        if ($parentCategories->isEmpty()) {
+            return [];
+        }
+
+        $parentIds = $parentCategories->pluck('id')->all();
+        $catToParent = [];
+        foreach ($parentIds as $pid) {
+            $catToParent[$pid] = $pid;
+        }
+
+        $children = Category::query()
+            ->where('household_id', $household->id)
+            ->whereIn('parent_id', $parentIds)
+            ->get(['id', 'parent_id']);
+
+        foreach ($children as $child) {
+            if ($child->parent_id !== null) {
+                $catToParent[$child->id] = $child->parent_id;
+            }
+        }
+
+        $allCategoryIds = array_keys($catToParent);
+        $startDate = $period->start->toDateString();
+        $endDate = $period->end->toDateString();
+
+        $spentByParent = [];
+
+        // Query 1: Direct non-split expenses grouped by category_id
+        $directRows = Transaction::query()
+            ->select('category_id', DB::raw('SUM(amount) as total'))
+            ->where('household_id', $household->id)
+            ->whereIn('category_id', $allCategoryIds)
+            ->where('type', TransactionType::Expense)
+            ->whereNull('planned_item_id')
+            ->whereDoesntHave('splits')
+            ->whereBetween('occurred_on', [$startDate, $endDate])
+            ->groupBy('category_id')
+            ->get();
+
+        foreach ($directRows as $row) {
+            $catId = (string) $row->getAttribute('category_id');
+            $parentId = $catToParent[$catId] ?? null;
+            if ($parentId !== null) {
+                $spentByParent[$parentId] = ($spentByParent[$parentId] ?? 0) + (int) $row->getAttribute('total');
+            }
+        }
+
+        // Query 2: Split expenses grouped by split category_id
+        $splitRows = TransactionSplit::query()
+            ->join('fin_transactions', 'fin_transactions.id', '=', 'fin_transaction_splits.transaction_id')
+            ->select('fin_transaction_splits.category_id', DB::raw('SUM(fin_transaction_splits.amount) as total'))
+            ->where('fin_transactions.household_id', $household->id)
+            ->whereIn('fin_transaction_splits.category_id', $allCategoryIds)
+            ->where('fin_transactions.type', TransactionType::Expense->value)
+            ->whereNull('fin_transactions.planned_item_id')
+            ->whereNull('fin_transactions.deleted_at')
+            ->whereBetween('fin_transactions.occurred_on', [$startDate, $endDate])
+            ->groupBy('fin_transaction_splits.category_id')
+            ->get();
+
+        foreach ($splitRows as $row) {
+            $catId = (string) $row->getAttribute('category_id');
+            $parentId = $catToParent[$catId] ?? null;
+            if ($parentId !== null) {
+                $spentByParent[$parentId] = ($spentByParent[$parentId] ?? 0) + (int) $row->getAttribute('total');
+            }
+        }
+
+        return $spentByParent;
     }
 
     /**
@@ -156,14 +244,23 @@ final class BudgetService
      */
     public function checkThresholds(Budget $budget): void
     {
-        if ($budget->amount <= 0) {
+        $resolver = PeriodResolver::for($budget->household);
+        $period = $resolver->fromKey($budget->period);
+
+        $effectiveLimit = $budget->amount;
+        if ($budget->percentage > 0) {
+            $totalIncome = $this->getTotalIncome($budget->household, $period);
+            if ($totalIncome > 0) {
+                $effectiveLimit = (int) floor(($totalIncome * $budget->percentage) / 100);
+            }
+        }
+
+        if ($effectiveLimit <= 0) {
             return;
         }
 
-        $resolver = PeriodResolver::for($budget->household);
-        $period = $resolver->fromKey($budget->period);
         $spent = $this->calculateSpent($budget->category, $period);
-        $ratio = $spent / $budget->amount;
+        $ratio = $spent / $effectiveLimit;
 
         // Reset if ratio drops below threshold
         if ($ratio < 0.80 && $budget->alert_80_sent_at !== null) {
@@ -217,6 +314,7 @@ final class BudgetService
                     $newBudget->household_id = $household->id;
                     $newBudget->category_id = $prev->category_id;
                     $newBudget->period = $targetPeriod;
+                    $newBudget->percentage = $prev->percentage;
                     $newBudget->amount = $prev->amount;
                     $newBudget->save();
 

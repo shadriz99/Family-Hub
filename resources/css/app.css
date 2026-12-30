@@ -45,10 +45,20 @@
     display: none !important;
 }
 
-/* Ensure no horizontal scroll on small viewports */
+/* Ensure no horizontal scroll without trapping vertical scroll or sticky headers */
 html, body {
     max-width: 100%;
-    overflow-x: hidden;
+    overflow-x: clip;
+    -webkit-tap-highlight-color: transparent;
+}
+
+/* Brand-colored Livewire SPA navigation progress bar */
+#nprogress .bar {
+    background: var(--color-brand) !important;
+    height: 3px !important;
+}
+#nprogress .peg {
+    box-shadow: 0 0 10px var(--color-brand), 0 0 5px var(--color-brand) !important;
 }
 
 /* Reduced motion preference support for accessibility */

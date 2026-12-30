@@ -5,10 +5,13 @@
         </div>
     @endif
 
+    @php($isTotp = ($method ?? 'email') === 'totp')
     <div x-data="{ recovery: false }">
         <div x-show="!recovery">
             <p class="mb-4 text-sm text-[#637067] dark:text-[#b2beb2]">
-                {{ __('Masukkan kode verifikasi 6 digit yang baru saja dikirimkan ke alamat email Anda.') }}
+                {{ $isTotp
+                    ? __('Masukkan kode verifikasi 6 digit dari aplikasi Authenticator Anda (Google Authenticator / Bitwarden / Ente Auth).')
+                    : __('Masukkan kode verifikasi 6 digit yang baru saja dikirimkan ke alamat email Anda.') }}
             </p>
 
             <form method="POST" action="{{ route('two-factor.login') }}" class="space-y-4">
@@ -33,12 +36,16 @@
             </form>
 
             <div class="mt-5 flex items-center justify-between text-xs text-[#637067] dark:text-[#b2beb2]">
-                <form method="POST" action="{{ route('two-factor.resend') }}">
-                    @csrf
-                    <button type="submit" class="font-medium underline hover:text-[#131d15] dark:hover:text-white transition">
-                        {{ __('Kirim ulang kode OTP') }}
-                    </button>
-                </form>
+                @if (! $isTotp)
+                    <form method="POST" action="{{ route('two-factor.resend') }}">
+                        @csrf
+                        <button type="submit" class="font-medium underline hover:text-[#131d15] dark:hover:text-white transition">
+                            {{ __('Kirim ulang kode OTP') }}
+                        </button>
+                    </form>
+                @else
+                    <span></span>
+                @endif
 
                 <button type="button" @click="recovery = true" class="font-medium underline hover:text-[#131d15] dark:hover:text-white transition">
                     {{ __('Gunakan Kode Pemulihan') }}

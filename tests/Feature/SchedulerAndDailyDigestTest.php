@@ -58,14 +58,18 @@ test('digest:send skips user when outside 15-minute scheduled window without for
     expect($this->user->fresh()->last_daily_digest_sent_on)->toBeNull();
 });
 
-test('digest:send suppresses digest when all agenda, tasks, and bills are empty', function (): void {
+test('digest:send always sends morning greeting even when all agenda, tasks, and bills are empty', function (): void {
     // 07:05 Asia/Jakarta is within 07:00 window
     $this->travelTo(CarbonImmutable::parse('2026-11-12 07:05:00', 'Asia/Jakarta'));
 
     Artisan::call('digest:send');
 
-    Notification::assertNothingSent();
-    expect($this->user->fresh()->last_daily_digest_sent_on)->toBeNull();
+    Notification::assertSentTo($this->user, DailyDigestNotification::class, function ($notification) {
+        $data = $notification->digestData;
+        expect($data['total_items'])->toBe(0);
+        return true;
+    });
+    expect($this->user->fresh()->last_daily_digest_sent_on?->format('Y-m-d'))->toBe('2026-11-12');
 });
 
 test('digest:send sends notification when tasks or agenda items exist', function (): void {
@@ -118,6 +122,8 @@ test('digest:send is idempotent and will not re-send on same date unless forced'
 });
 
 test('organizer:roll-recurring-tasks creates next task instance when completed', function (): void {
+    $this->travelTo(CarbonImmutable::parse('2026-11-12 07:05:00', 'Asia/Jakarta'));
+
     $seriesId = (string) \Illuminate\Support\Str::ulid();
 
     $task = Task::create([

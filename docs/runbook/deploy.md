@@ -29,11 +29,11 @@ Catat nilai operasional di password manager atau tempat privat, bukan di Git:
 
 | Informasi | Nilai |
 |---|---|
-| Host/server dan akses administrator | Odroid-C2 (Quad-core Cortex-A53 ARM64, 2GB RAM, eMMC) |
-| Domain/URL HTTPS melalui zrok | Isi sebelum deploy |
-| Metode akses jarak jauh | zrok untuk rilis awal; Cloudflare Tunnel dipertimbangkan saat skala membesar |
-| Distro/version Linux dan lokasi repo | Armbian Ubuntu Minimal (ARM64); lokasi repo misal `/var/www/Family-Hub` |
-| Nginx site config dan PHP-FPM socket/pool | Nginx dengan worker event-driven; PHP-FPM pool `ondemand` (`max_children = 4`) |
+| Host/server dan akses administrator | Odroid-C2 (Quad-core Cortex-A53 ARM64, 1.9 GiB RAM, eMMC) |
+| Domain/URL HTTPS publik | `https://familyhub.digitizer.web.id` melalui Cloudflare Tunnel (`cloudflared.service`) |
+| Metode akses jarak jauh | Cloudflare Tunnel (`cloudflared` → `127.0.0.1:80`); zrok tidak aktif di host ini |
+| Distro/version Linux dan lokasi repo | Armbian 26.8.3 (`Ubuntu 26.04 Resolute` ARM64); `/var/www/Family-Hub` |
+| Web & App Runtime | **FrankenPHP `v1.14.1` (PHP `8.6.0` ZTS + Caddy `v2.11.9`) + Laravel Octane `v2.26.0`** via `family-hub-octane.service` (`--workers=2 --max-requests=500`, `/etc/frankenphp/Caddyfile`, `trusted_proxies static 127.0.0.1 ::1`). Fallback nonaktif: Nginx (`worker_processes 1`) + PHP-FPM 8.5 (`ondemand`, `max_children = 4`) |
 | Zona waktu server | Asia/Jakarta (catat nilai aktual server; zona waktu household dikonfigurasi di aplikasi) |
 | Database & Caching | SQLite (mode WAL, synchronous NORMAL, cache_size -8000, temp_store MEMORY); Session/Cache via SQLite (tanpa Redis daemon) |
 | Lokasi backup lokal dan off-site | Isi setelah target ditentukan |
@@ -76,36 +76,36 @@ Jangan melakukan migrasi database produksi sebelum ada backup terverifikasi.
 
 Command instalasi dan nama unit systemd harus ditambahkan setelah distro serta konfigurasi host diketahui dan prosedur diuji.
 
-### 3.1 Profil optimasi host Odroid-C2 (RAM 2GB, eMMC, Armbian Minimal)
+### 3.1 Profil optimasi host Odroid-C2 (RAM 1.9 GiB, eMMC, Armbian Ubuntu 26.04 ARM64)
 
-Sesuai evaluasi arsitektur hemat daya/memori (LOG-042), terapkan parameter berikut di host produksi:
+Sesuai evaluasi arsitektur hemat daya/memori (LOG-042) dan transisi runtime produksi LOG-082 (2026-12-07), terapkan parameter berikut di host produksi:
 
 1. **Kernel & Memori OS:**
-   - Gunakan **ZRAM** bawaan Armbian (`armbian-zram-config`) untuk kompresi swap di RAM (LZ4/ZSTD) guna menghindari keausan eMMC dan swap-lag.
-   - Atur swap file eMMC (1GB–2GB) hanya sebagai jaring pengaman darurat OOM killer.
-   - Setel `/etc/sysctl.conf`:
+   - **ZRAM** (`/dev/zram0`, ~960 MB, prioritas 5) plus swap file eMMC (`/swapfile` 2 GB, prioritas 1) sebagai jaring pengaman darurat OOM killer.
+   - Setel `/etc/sysctl.d/99-family-hub.conf` dan `/etc/sysctl.conf`:
      ```ini
      vm.swappiness = 10
      vm.vfs_cache_pressure = 50
      ```
-2. **PHP-FPM Pool (`/etc/php/8.5/fpm/pool.d/www.conf`):**
-   - Mode `ondemand` untuk melepas proses worker saat idle:
-     ```ini
-     pm = ondemand
-     pm.max_children = 4
-     pm.process_idle_timeout = 10s
-     pm.max_requests = 500
-     ```
-3. **OPcache (`/etc/php/8.5/mods-available/opcache.ini`):**
+2. **FrankenPHP + Laravel Octane (`family-hub-octane.service`):**
+   - Binary `/usr/local/bin/frankenphp` (`v1.14.1`, PHP `8.6.0` ZTS, Caddy `v2.11.9`) menjalankan 2 worker memori-persisten (`--host=0.0.0.0 --port=80 --workers=2 --max-requests=500 --caddyfile=/etc/frankenphp/Caddyfile`) sebagai user `www-data` dengan `CAP_NET_BIND_SERVICE` dan `XDG_CONFIG_HOME`/`XDG_DATA_HOME` di `storage/app/frankenphp/`.
+   - `/etc/frankenphp/Caddyfile`: `trusted_proxies static 127.0.0.1 ::1` (mempertahankan `X-Forwarded-Proto: https` dari `cloudflared`), `request_body { max_size 30MB }`, blokir dotfiles (kecuali `/.well-known/*`) dan file `*.sqlite*`, kompresi `encode zstd br gzip`, header `Cache-Control "public, max-age=31536000, immutable"` untuk `/build/*`, dan `php_server` menuju `public/frankenphp-worker.php`.
+   - Binding tenant/aggregator (`HouseholdContext`, `CalendarAggregator`, `AlertAggregator`, `DashboardManager`, `HouseholdExportService`) terdaftar `scoped()` di `AppServiceProvider` dan `HouseholdContext` juga masuk daftar `flush` di `config/octane.php`.
+3. **PHP & OPcache (`/etc/frankenphp/php.d/99-family-hub.ini`):**
    - Bytecode cache di shared memory agar CPU ARM tidak mengompilasi skrip berulang:
      ```ini
+     memory_limit = 128M
+     upload_max_filesize = 30M
+     post_max_size = 32M
      opcache.enable = 1
+     opcache.enable_cli = 1
      opcache.memory_consumption = 64
      opcache.interned_strings_buffer = 16
      opcache.max_accelerated_files = 10000
      opcache.validate_timestamps = 0
+     opcache.jit = 0
      ```
-     *(Catatan: jika kode diperbarui, lakukan `systemctl reload php8.5-fpm`)*.
+   - Setiap deploy pembaruan kode/konfigurasi wajib menjalankan `su -s /bin/bash www-data -c "cd /var/www/Family-Hub && php artisan optimize"` lalu `systemctl reload family-hub-octane.service` (`php artisan octane:reload`). *(Catatan: sebelum menjalankan `php artisan test`, jalankan `php artisan optimize:clear` terlebih dahulu agar `bootstrap/cache/config.php` tidak menimpa konfigurasi `phpunit.xml`.)*
 4. **SQLite WAL & Memory Pragmas:**
    - Ditegakkan di `config/database.php` dan `AppServiceProvider`:
      - Mode WAL (`PRAGMA journal_mode=WAL;`), `busy_timeout=5000`, `synchronous=NORMAL`.
@@ -113,17 +113,16 @@ Sesuai evaluasi arsitektur hemat daya/memori (LOG-042), terapkan parameter berik
      - `PRAGMA temp_store = MEMORY;` (tabel sementara di RAM).
 5. **Zero-Daemon Cache/Session (Tanpa Redis):**
    - Tidak memasang daemon Redis (menghemat 30–50MB RAM dan 1 service tambahan).
-   - Session & cache menggunakan driver `database` (tabel SQLite dengan WAL) atau `file`.
-6. **Zero-Node on Production:**
-   - Dilarang memasang Node.js/npm atau menjalankan `npm run build` di Odroid-C2 (menghindari lonjakan RAM 1GB+ dan beban CPU).
-   - Aset Vite dibangun di lingkungan development/CI; hanya `public/build/` yang disinkronkan ke host.
-7. **Nginx Static Asset Offloading:**
-   - Sajikan `public/build/` dengan header agresif (`expires max;`, `gzip on;`, `access_log off;`) agar request aset tidak diteruskan ke PHP-FPM.
-8. **Managed Queue Worker:**
-   - Daur ulang proses worker agar terhindar dari akumulasi memory leak:
-     ```bash
-     php artisan queue:work --sleep=3 --tries=3 --max-jobs=200 --max-time=3600 --memory=64
+   - Session & cache menggunakan driver `file` atau `database` (tabel SQLite dengan WAL).
+6. **Zero-Node on Production Build:**
+   - Jangan menjalankan `npm run build` saat jam sibuk atau tanpa kebutuhan rilis karena lonjakan CPU/RAM pada Cortex-A53; sinkronkan `public/build/` dari development/CI bila memungkinkan.
+7. **Zero-Idle-RAM Queue Drain (`/etc/cron.d/family-hub-queue`):**
+   - Daemon selalu-aktif `family-hub-worker.service` (~54 MB idle RSS) dinonaktifkan dan diganti cron tiap menit dengan `flock` + `--stop-when-empty`:
+     ```cron
+     * * * * * www-data /usr/bin/flock -n /tmp/family-hub-queue.lock /usr/bin/php /var/www/Family-Hub/artisan queue:work --stop-when-empty --tries=3 --max-time=50 --memory=64 >> /dev/null 2>&1
      ```
+8. **Fallback Nginx + PHP-FPM (Nonaktif, Siap Rollback):**
+   - `/etc/nginx/nginx.conf` (`worker_processes 1;`), `/etc/php/8.5/fpm/pool.d/www.conf` (`pm = ondemand`, `pm.max_children = 4`, `pm.process_idle_timeout = 10s`, `pm.max_requests = 500`), dan `/etc/php/8.5/fpm/conf.d/99-family-hub.ini` (OPcache tuned) dipertahankan dalam status `disabled`/stopped untuk rollback cepat bila dibutuhkan (`systemctl stop family-hub-octane && systemctl start php8.5-fpm nginx`).
 
 ## 4. Deploy pembaruan
 

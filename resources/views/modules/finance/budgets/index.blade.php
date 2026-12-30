@@ -28,7 +28,7 @@
     </div>
 
     @if (session()->has('message'))
-        <div class="rounded-2xl bg-[#28543e] dark:bg-[#bad6ae]/10 p-4 text-xs sm:text-sm font-semibold text-[#28543e] dark:text-[#bad6ae]">
+        <div class="rounded-2xl bg-[#28543e]/10 dark:bg-[#bad6ae]/10 p-4 text-xs sm:text-sm font-semibold text-[#28543e] dark:text-[#bad6ae]">
             {{ session('message') }}
         </div>
     @endif
@@ -206,7 +206,7 @@
 
                         @foreach($percentages as $catId => $pct)
                             @php
-                                $cat = \App\Modules\Finance\Models\Category::find($catId);
+                                $cat = $categoriesById->get($catId);
                             @endphp
                             @if($cat)
                                 <div class="flex items-center justify-between gap-3 rounded-2xl border border-current/10 bg-current/5 p-3">

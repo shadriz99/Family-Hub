@@ -16,6 +16,7 @@ use App\Modules\Asset\Enums\PlanStatus;
 use App\Modules\Asset\Models\AssetDocument;
 use App\Modules\Asset\Models\Issue;
 use App\Modules\Asset\Models\MaintenancePlan;
+use App\Modules\Asset\Services\DocumentReminderSync;
 use Carbon\CarbonImmutable;
 use Throwable;
 
@@ -35,8 +36,8 @@ final class AssetAlertSource implements AlertSource
         return app(HouseholdContext::class)->runInContext($h, function () use ($h): iterable {
             try {
                 $alerts = [];
-                $today = CarbonImmutable::today();
-                $in30Days = $today->addDays(30);
+                $tz = $h->timezone ?: 'Asia/Jakarta';
+                $today = CarbonImmutable::parse(CarbonImmutable::now($tz)->toDateString())->startOfDay();
 
                 // 1. Maintenance Plans
                 $plans = MaintenancePlan::query()
@@ -49,7 +50,7 @@ final class AssetAlertSource implements AlertSource
                 $dueOrSoonPlans = [];
 
                 foreach ($plans as $plan) {
-                    $status = $plan->computedStatus($today);
+                    $status = $plan->computedStatus($today, $plan->asset?->current_meter, $tz);
                     if ($status === PlanStatus::Overdue) {
                         $overduePlans[] = $plan;
                     } elseif ($status === PlanStatus::Due || $status === PlanStatus::Soon) {
@@ -116,6 +117,8 @@ final class AssetAlertSource implements AlertSource
                     }
 
                     $isWarranty = $doc->type === DocumentType::Warranty;
+                    $leadDays = DocumentReminderSync::leadDays($doc);
+                    $windowEnd = $today->addDays($leadDays);
 
                     if ($doc->expires_on->isBefore($today)) {
                         if (! $isWarranty) {
@@ -126,7 +129,7 @@ final class AssetAlertSource implements AlertSource
                                 sourceKey: $this->key(),
                             );
                         }
-                    } elseif ($doc->expires_on->between($today, $in30Days)) {
+                    } elseif ($doc->expires_on->between($today, $windowEnd)) {
                         $daysLeft = (int) $today->diffInDays($doc->expires_on, false);
                         if ($isWarranty) {
                             $assetName = $doc->asset->name ?? $doc->title;

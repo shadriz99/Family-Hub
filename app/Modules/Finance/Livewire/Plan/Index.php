@@ -9,6 +9,7 @@ use App\Core\Support\Money;
 use App\Core\Support\Period;
 use App\Core\Support\PeriodResolver;
 use App\Modules\Finance\Actions\RecomputePlannedItem;
+use App\Modules\Finance\Enums\CategoryType;
 use App\Modules\Finance\Enums\Direction;
 use App\Modules\Finance\Enums\PlannedSource;
 use App\Modules\Finance\Enums\PlannedStatus;
@@ -25,6 +26,8 @@ use App\Modules\Finance\Services\AllocationService;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 final class Index extends Component
@@ -38,18 +41,23 @@ final class Index extends Component
     public bool $showAllocationModal = false;
 
     // Pay Modal Fields
+    #[Locked]
     public ?string $payItemId = null;
     public string $payItemName = '';
+    public string $payItemDirection = 'expense';
     public string $payAmount = '';
     public ?string $payAccountId = null;
     public string $payDate = '';
     public string $payNote = '';
 
     // Skip Modal Fields
+    #[Locked]
     public ?string $skipItemId = null;
+    public string $skipItemDirection = 'expense';
     public string $skipReason = '';
 
     // Manual Planned Item Fields
+    #[Locked]
     public ?string $manualItemId = null;
     public string $manualName = '';
     public string $manualDirection = 'expense';
@@ -80,33 +88,53 @@ final class Index extends Component
             $this->periodKey = $resolver->current()->key;
         }
 
-        $this->payDate = now()->toDateString();
-        $this->manualDueDate = now()->toDateString();
+        $today = CarbonImmutable::now($household->timezone ?: 'Asia/Jakarta')->toDateString();
+        $this->payDate = $today;
+        $this->manualDueDate = $today;
     }
 
-    public function openPay(string $itemId): void
+    public function openPay(string $itemId, HouseholdContext $context): void
     {
-        $item = PlannedItem::query()->findOrFail($itemId);
+        $household = $context->current();
+        $item = PlannedItem::query()
+            ->where('household_id', $household->id)
+            ->findOrFail($itemId);
         $this->payItemId = $item->id;
         $this->payItemName = $item->name;
+        $this->payItemDirection = $item->direction->value;
         $this->payAmount = (string) $item->remainingAmount();
-        $this->payAccountId = $item->account_id ?? Account::query()->where('household_id', $item->household_id)->first()?->id;
-        $this->payDate = now()->toDateString();
+        $this->payAccountId = $item->account_id ?? Account::query()->where('household_id', $household->id)->whereNull('archived_at')->first()?->id;
+        $this->payDate = CarbonImmutable::now($household->timezone ?: 'Asia/Jakarta')->toDateString();
         $this->payNote = '';
         $this->showPayModal = true;
     }
 
-    public function executePayment(RecomputePlannedItem $recomputeAction, AccountBalanceService $balanceService): void
-    {
+    public function executePayment(
+        HouseholdContext $context,
+        RecomputePlannedItem $recomputeAction,
+        AccountBalanceService $balanceService
+    ): void {
+        $household = $context->current();
+
         $this->validate([
             'payAmount' => ['required'],
-            'payAccountId' => ['required', 'exists:fin_accounts,id'],
+            'payAccountId' => [
+                'required',
+                Rule::exists('fin_accounts', 'id')->where('household_id', $household->id),
+            ],
             'payDate' => ['required', 'date'],
         ]);
 
-        $item = PlannedItem::query()->findOrFail($this->payItemId);
+        $item = PlannedItem::query()
+            ->where('household_id', $household->id)
+            ->findOrFail($this->payItemId);
         $parsedAmount = Money::parse($this->payAmount);
-        $date = CarbonImmutable::parse($this->payDate);
+        if ($parsedAmount <= 0) {
+            $this->addError('payAmount', 'Nominal pembayaran harus lebih besar dari 0.');
+
+            return;
+        }
+        $date = CarbonImmutable::parse($this->payDate, $household->timezone ?: 'Asia/Jakarta');
 
         DB::transaction(function () use ($item, $parsedAmount, $date, $recomputeAction, $balanceService): void {
             $type = $item->direction === Direction::Expense ? TransactionType::Expense : TransactionType::Income;
@@ -119,35 +147,52 @@ final class Index extends Component
             $tx->planned_item_id = $item->id;
             $tx->amount = $parsedAmount;
             $tx->occurred_on = $date;
-            $tx->note = $this->payNote !== '' ? $this->payNote : "Pembayaran {$item->name}";
-            $tx->allocation = $item->category->default_allocation;
+            $tx->note = $this->payNote !== ''
+                ? $this->payNote
+                : ($item->direction === Direction::Income ? "Penerimaan {$item->name}" : "Pembayaran {$item->name}");
+            $tx->allocation = $item->category?->default_allocation;
             $tx->created_by = auth()->id();
             $tx->save();
 
-            $balanceService->bustCache($this->payAccountId);
-            TransactionRecorded::dispatch($tx->id);
-
             $recomputeAction->execute($item);
+
+            $accountId = (string) $this->payAccountId;
+            $txId = $tx->id;
+            DB::afterCommit(function () use ($balanceService, $accountId, $txId): void {
+                $balanceService->bustCache($accountId);
+                TransactionRecorded::dispatch($txId);
+            });
         });
 
         $this->showPayModal = false;
-        session()->flash('message', "Pembayaran untuk '{$item->name}' berhasil dicatat.");
+        $msg = $item->direction === Direction::Income
+            ? "Pemasukan untuk '{$item->name}' berhasil dicatat."
+            : "Pembayaran untuk '{$item->name}' berhasil dicatat.";
+        session()->flash('message', $msg);
     }
 
-    public function openSkip(string $itemId): void
+    public function openSkip(string $itemId, HouseholdContext $context): void
     {
-        $this->skipItemId = $itemId;
+        $household = $context->current();
+        $item = PlannedItem::query()
+            ->where('household_id', $household->id)
+            ->findOrFail($itemId);
+        $this->skipItemId = $item->id;
+        $this->skipItemDirection = $item->direction->value;
         $this->skipReason = '';
         $this->showSkipModal = true;
     }
 
-    public function executeSkip(): void
+    public function executeSkip(HouseholdContext $context): void
     {
+        $household = $context->current();
         $this->validate([
             'skipReason' => ['required', 'string', 'min:3', 'max:150'],
         ]);
 
-        $item = PlannedItem::query()->findOrFail($this->skipItemId);
+        $item = PlannedItem::query()
+            ->where('household_id', $household->id)
+            ->findOrFail($this->skipItemId);
         $item->status = PlannedStatus::Skipped;
         $item->status_reason = $this->skipReason;
         $item->save();
@@ -156,9 +201,12 @@ final class Index extends Component
         session()->flash('message', "Kewajiban '{$item->name}' ditandai dilewati.");
     }
 
-    public function unskipItem(string $itemId, RecomputePlannedItem $recomputeAction): void
+    public function unskipItem(string $itemId, HouseholdContext $context, RecomputePlannedItem $recomputeAction): void
     {
-        $item = PlannedItem::query()->findOrFail($itemId);
+        $household = $context->current();
+        $item = PlannedItem::query()
+            ->where('household_id', $household->id)
+            ->findOrFail($itemId);
         $item->status = PlannedStatus::Planned;
         $item->status_reason = null;
         $item->save();
@@ -169,8 +217,12 @@ final class Index extends Component
 
     public function openManualModal(?string $itemId = null): void
     {
+        $household = app(HouseholdContext::class)->current();
+
         if ($itemId !== null) {
-            $item = PlannedItem::query()->findOrFail($itemId);
+            $item = PlannedItem::query()
+                ->where('household_id', $household->id)
+                ->findOrFail($itemId);
             $this->manualItemId = $item->id;
             $this->manualName = $item->name;
             $this->manualDirection = $item->direction->value;
@@ -185,9 +237,23 @@ final class Index extends Component
             $this->manualCategoryId = null;
             $this->manualAccountId = null;
             $this->manualAmount = '';
-            $this->manualDueDate = now()->toDateString();
+            $this->manualDueDate = CarbonImmutable::now($household->timezone ?: 'Asia/Jakarta')->toDateString();
         }
         $this->showManualModal = true;
+    }
+
+    public function setManualDirection(string $direction): void
+    {
+        $next = in_array($direction, ['expense', 'income'], true) ? $direction : 'expense';
+        if ($this->manualDirection !== $next) {
+            $this->manualDirection = $next;
+            $this->manualCategoryId = null;
+        }
+    }
+
+    public function updatedManualDirection(): void
+    {
+        $this->manualCategoryId = null;
     }
 
     public function openEdit(string $itemId): void
@@ -197,25 +263,43 @@ final class Index extends Component
 
     public function saveManualItem(HouseholdContext $context): void
     {
+        $household = $context->current();
+
         $this->validate([
             'manualName' => ['required', 'string', 'max:100'],
-            'manualCategoryId' => ['required', 'exists:fin_categories,id'],
+            'manualDirection' => ['required', Rule::enum(Direction::class)],
+            'manualCategoryId' => [
+                'required',
+                Rule::exists('fin_categories', 'id')->where('household_id', $household->id),
+            ],
+            'manualAccountId' => [
+                'nullable',
+                Rule::exists('fin_accounts', 'id')->where('household_id', $household->id),
+            ],
             'manualAmount' => ['required'],
             'manualDueDate' => ['required', 'date'],
         ]);
 
-        $household = $context->current();
+        $parsedAmount = Money::parse($this->manualAmount);
+        if ($parsedAmount <= 0) {
+            $this->addError('manualAmount', 'Nominal rencana harus lebih besar dari 0.');
+
+            return;
+        }
+
         $resolver = PeriodResolver::for($household);
-        $dueDate = CarbonImmutable::parse($this->manualDueDate);
+        $dueDate = CarbonImmutable::parse($this->manualDueDate, $household->timezone ?: 'Asia/Jakarta');
         $period = $resolver->forDate($dueDate)->key;
 
         if ($this->manualItemId !== null) {
-            $item = PlannedItem::query()->findOrFail($this->manualItemId);
+            $item = PlannedItem::query()
+                ->where('household_id', $household->id)
+                ->findOrFail($this->manualItemId);
             $item->name = $this->manualName;
             $item->direction = Direction::from($this->manualDirection);
             $item->category_id = $this->manualCategoryId;
-            $item->account_id = $this->manualAccountId;
-            $item->amount = Money::parse($this->manualAmount);
+            $item->account_id = $this->manualAccountId ?: null;
+            $item->amount = $parsedAmount;
             $item->due_date = $dueDate;
             $item->period = $period;
             $item->save();
@@ -232,8 +316,8 @@ final class Index extends Component
         $item->name = $this->manualName;
         $item->direction = Direction::from($this->manualDirection);
         $item->category_id = $this->manualCategoryId;
-        $item->account_id = $this->manualAccountId;
-        $item->amount = Money::parse($this->manualAmount);
+        $item->account_id = $this->manualAccountId ?: null;
+        $item->amount = $parsedAmount;
         $item->due_date = $dueDate;
         $item->period = $period;
         $item->status = PlannedStatus::Planned;
@@ -246,13 +330,17 @@ final class Index extends Component
         session()->flash('message', "Rencana '{$item->name}' berhasil ditambahkan.");
     }
 
-    public function deleteItem(string $itemId): void
+    public function deleteItem(string $itemId, HouseholdContext $context): void
     {
-        $item = PlannedItem::query()->findOrFail($itemId);
+        $household = $context->current();
+        $item = PlannedItem::query()
+            ->where('household_id', $household->id)
+            ->findOrFail($itemId);
         $name = $item->name;
 
         // Unlink any transactions associated with this planned item
         Transaction::query()
+            ->where('household_id', $household->id)
             ->where('planned_item_id', $item->id)
             ->update(['planned_item_id' => null]);
 
@@ -290,7 +378,15 @@ final class Index extends Component
 
     public function saveAllocationPlan(HouseholdContext $context): void
     {
-        $incomeBase = Money::parse($this->allocIncomeBase);
+        $this->validate([
+            'allocLivingPct' => ['required', 'numeric', 'min:0', 'max:100'],
+            'allocTertiaryPct' => ['required', 'numeric', 'min:0', 'max:100'],
+            'allocDebtPct' => ['required', 'numeric', 'min:0', 'max:100'],
+            'allocSavingsPct' => ['required', 'numeric', 'min:0', 'max:100'],
+            'allocSocialPct' => ['required', 'numeric', 'min:0', 'max:100'],
+        ]);
+
+        $incomeBase = max(0, Money::parse($this->allocIncomeBase));
         $livingBps = (int) round(((float) $this->allocLivingPct) * 100);
         $tertiaryBps = (int) round(((float) $this->allocTertiaryPct) * 100);
         $debtBps = (int) round(((float) $this->allocDebtPct) * 100);
@@ -343,7 +439,10 @@ final class Index extends Component
         $allItems = PlannedItem::query()
             ->where('household_id', $household->id)
             ->where('period', $period->key)
-            ->with(['category.parent', 'account'])
+            ->with([
+                'category' => static fn ($q) => $q->withTrashed()->with(['parent' => static fn ($pq) => $pq->withTrashed()]),
+                'account' => static fn ($q) => $q->withTrashed(),
+            ])
             ->orderBy('due_date')
             ->get();
 
@@ -356,9 +455,10 @@ final class Index extends Component
         $obligationsTotal = $expenseItems->sum('amount');
 
         // Group expense items (US-FIN-07 AC3): Overdue -> Unpaid -> Partial -> Paid -> Skipped
-        $overdueItems = $expenseItems->filter(fn (PlannedItem $i) => $i->isOverdue());
-        $unpaidItems = $expenseItems->filter(fn (PlannedItem $i) => $i->status === PlannedStatus::Planned && ! $i->isOverdue());
-        $partialItems = $expenseItems->filter(fn (PlannedItem $i) => $i->status === PlannedStatus::Partial && ! $i->isOverdue());
+        $tz = $household->timezone ?: 'Asia/Jakarta';
+        $overdueItems = $expenseItems->filter(fn (PlannedItem $i) => $i->isOverdue($tz));
+        $unpaidItems = $expenseItems->filter(fn (PlannedItem $i) => $i->status === PlannedStatus::Planned && ! $i->isOverdue($tz));
+        $partialItems = $expenseItems->filter(fn (PlannedItem $i) => $i->status === PlannedStatus::Partial && ! $i->isOverdue($tz));
         $paidItems = $expenseItems->filter(fn (PlannedItem $i) => $i->status === PlannedStatus::Paid || $i->paid_before_tracking);
         $skippedItems = $expenseItems->filter(fn (PlannedItem $i) => $i->status === PlannedStatus::Skipped || $i->status === PlannedStatus::Cancelled);
 
@@ -410,6 +510,14 @@ final class Index extends Component
             ->orderBy('sort_order')
             ->get();
 
+        $manualCategoryType = $this->manualDirection === 'income'
+            ? CategoryType::Income
+            : CategoryType::Expense;
+
+        $manualCategories = $categories
+            ->filter(static fn (Category $cat): bool => $cat->type === $manualCategoryType)
+            ->values();
+
         return view('finance::plan.index', [
             'period' => $period,
             'prevPeriod' => $prevPeriod,
@@ -433,6 +541,7 @@ final class Index extends Component
             'allocationSummary' => $allocationSummary,
             'accounts' => $accounts,
             'categories' => $categories,
+            'manualCategories' => $manualCategories,
         ])->layout('layouts.app', ['title' => 'Rencana Bulanan']);
     }
 }

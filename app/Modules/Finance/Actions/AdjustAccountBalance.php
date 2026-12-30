@@ -33,8 +33,8 @@ final class AdjustAccountBalance
         ?string $note = null,
         ?User $actor = null,
     ): ?Transaction {
-        $currentBalance = $this->balanceService->getBalance($account);
-        $diff = $targetBalance - $currentBalance;
+        $balanceAsOfDate = $this->balanceService->getBalanceAsOf($account, $date);
+        $diff = $targetBalance - $balanceAsOfDate;
 
         if ($diff === 0) {
             return null;
@@ -66,9 +66,12 @@ final class AdjustAccountBalance
             $transaction->created_by = $actor?->id;
             $transaction->save();
 
-            $this->balanceService->bustCache($account->id);
-
-            TransactionRecorded::dispatch($transaction->id);
+            $accountId = $account->id;
+            $transactionId = $transaction->id;
+            DB::afterCommit(function () use ($accountId, $transactionId): void {
+                $this->balanceService->bustCache($accountId);
+                TransactionRecorded::dispatch($transactionId);
+            });
 
             return $transaction;
         });

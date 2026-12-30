@@ -45,11 +45,20 @@ final class SettingsAndProfileTest extends TestCase
     {
         $this->actingAs($this->owner);
 
+        // Changing email without current password must fail validation
         Livewire::test(ProfileSettings::class)
             ->assertSet('name', 'Owner User')
             ->assertSet('email', 'owner@example.com')
             ->set('name', 'Owner Baru')
             ->set('email', 'ownerbaru@example.com')
+            ->call('updateProfile')
+            ->assertHasErrors(['profile_current_password']);
+
+        // Changing email with current password succeeds
+        Livewire::test(ProfileSettings::class)
+            ->set('name', 'Owner Baru')
+            ->set('email', 'ownerbaru@example.com')
+            ->set('profile_current_password', 'password123')
             ->call('updateProfile')
             ->assertHasNoErrors()
             ->assertSee(__('Informasi profil berhasil diperbarui.'));

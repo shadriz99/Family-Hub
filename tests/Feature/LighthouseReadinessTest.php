@@ -20,7 +20,7 @@ final class LighthouseReadinessTest extends TestCase
         // Required for PWA Installability badge
         $this->assertSame('Family Hub', $json['name']);
         $this->assertSame('FamilyHub', $json['short_name']);
-        $this->assertSame('/', $json['start_url']);
+        $this->assertSame('/?source=pwa', $json['start_url']);
         $this->assertSame('standalone', $json['display']);
         $this->assertSame('#f6f4ee', $json['background_color']);
         $this->assertSame('#28543e', $json['theme_color']);

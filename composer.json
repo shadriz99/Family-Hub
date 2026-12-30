@@ -20,6 +20,7 @@
         "laravel-notification-channels/webpush": "^13.0.1",
         "laravel/fortify": "^1.41",
         "laravel/framework": "^13.38",
+        "laravel/octane": "^2.26",
         "livewire/livewire": "^4.4.8",
         "maatwebsite/excel": "^4.0.6",
         "rlanvin/php-rrule": "^3.0",

@@ -9,7 +9,7 @@
                 <p class="text-xs text-[#637067] dark:text-[#b2beb2]">{{ __('Perawatan, dokumen, & kerusakan') }}</p>
             </div>
         </div>
-        <a href="{{ route('assets.maintenance') }}" class="text-xs font-semibold text-[#28543e] hover:underline dark:text-[#bad6ae]">
+        <a href="{{ route('assets.maintenance') }}" class="shrink-0 whitespace-nowrap text-xs font-semibold text-[#28543e] hover:underline dark:text-[#bad6ae]">
             {{ __('Lihat Jadwal') }} &rarr;
         </a>
     </div>

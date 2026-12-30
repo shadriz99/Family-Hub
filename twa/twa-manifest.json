@@ -1,0 +1,90 @@
+{
+  "packageId": "id.web.digitizer.familyhub",
+  "host": "familyhub.digitizer.web.id",
+  "name": "Family Hub",
+  "launcherName": "FamilyHub",
+  "display": "standalone",
+  "themeColor": "#28543E",
+  "themeColorDark": "#151F1B",
+  "navigationColor": "#F6F4EE",
+  "navigationColorDark": "#151F1B",
+  "navigationDividerColor": "#E8E3D6",
+  "navigationDividerColorDark": "#22302A",
+  "backgroundColor": "#F6F4EE",
+  "enableNotifications": true,
+  "startUrl": "/?source=twa",
+  "iconUrl": "https://familyhub.digitizer.web.id/icons/icon-512.png",
+  "maskableIconUrl": "https://familyhub.digitizer.web.id/icons/icon-512-maskable.png",
+  "monochromeIconUrl": "https://familyhub.digitizer.web.id/icons/badge-96.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./android.keystore",
+    "alias": "familyhub"
+  },
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [
+    {
+      "name": "Catat Transaksi",
+      "shortName": "Catat",
+      "url": "https://familyhub.digitizer.web.id/finance/transactions/create",
+      "chosenIconUrl": "https://familyhub.digitizer.web.id/icons/icon-192.png"
+    },
+    {
+      "name": "Ringkasan Keuangan",
+      "shortName": "Keuangan",
+      "url": "https://familyhub.digitizer.web.id/finance",
+      "chosenIconUrl": "https://familyhub.digitizer.web.id/icons/icon-192.png"
+    },
+    {
+      "name": "Daftar Belanja",
+      "shortName": "Belanja",
+      "url": "https://familyhub.digitizer.web.id/organizer/shopping",
+      "chosenIconUrl": "https://familyhub.digitizer.web.id/icons/icon-192.png"
+    },
+    {
+      "name": "Tugas Keluarga",
+      "shortName": "Tugas",
+      "url": "https://familyhub.digitizer.web.id/organizer/tasks",
+      "chosenIconUrl": "https://familyhub.digitizer.web.id/icons/icon-192.png"
+    }
+  ],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://familyhub.digitizer.web.id/manifest.json",
+  "fallbackType": "customtabs",
+  "features": {
+    "playBilling": {
+      "enabled": false
+    },
+    "locationDelegation": {
+      "enabled": false
+    }
+  },
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://familyhub.digitizer.web.id/",
+  "minSdkVersion": 24,
+  "orientation": "portrait-primary",
+  "fingerprints": [],
+  "additionalTrustedOrigins": [],
+  "retainedBundles": [],
+  "shareTarget": {
+    "action": "https://familyhub.digitizer.web.id/pwa/share-receipt",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "files": [
+        {
+          "name": "receipt",
+          "accept": ["image/jpeg", "image/png", "image/webp"]
+        }
+      ]
+    }
+  }
+}

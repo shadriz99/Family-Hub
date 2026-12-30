@@ -37,14 +37,15 @@ final class Recurrence
         $rule = self::createRRule($rrule, $startDate);
 
         $results = [];
+        $tz = $startDate->getTimezone();
         $occurrences = $rule->getOccurrencesBetween(
-            $fromDate->toDateTimeString(),
-            $toDate->toDateTimeString(),
+            $fromDate->setTimezone($tz)->toDateTimeString(),
+            $toDate->setTimezone($tz)->toDateTimeString(),
             $limit
         );
 
         foreach ($occurrences as $occurrence) {
-            $results[] = CarbonImmutable::instance($occurrence);
+            $results[] = CarbonImmutable::parse($occurrence->format('Y-m-d H:i:s'), $tz);
         }
 
         return $results;
@@ -63,9 +64,12 @@ final class Recurrence
         $afterDate = self::toCarbon($after);
 
         $rule = self::createRRule($rrule, $startDate);
-        $occurrences = $rule->getOccurrencesAfter($afterDate->toDateTimeString(), $inclusive, 1);
+        $tz = $startDate->getTimezone();
+        $occurrences = $rule->getOccurrencesAfter($afterDate->setTimezone($tz)->toDateTimeString(), $inclusive, 1);
 
-        return ! empty($occurrences) ? CarbonImmutable::instance($occurrences[0]) : null;
+        return ! empty($occurrences)
+            ? CarbonImmutable::parse($occurrences[0]->format('Y-m-d H:i:s'), $tz)
+            : null;
     }
 
     /**

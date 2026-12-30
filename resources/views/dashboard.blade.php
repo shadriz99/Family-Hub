@@ -58,17 +58,24 @@
                 @else
                     <div class="divide-y divide-current/10">
                         @foreach ($todayAndTomorrow as $item)
-                            <div class="flex items-center justify-between py-2.5 text-sm">
-                                <div class="min-w-0">
-                                    <p class="font-medium text-current truncate">{{ $item->title }}</p>
-                                    <p class="text-xs text-[#637067] dark:text-[#b2beb2]">
-                                        <x-datetime :value="$item->start" :household="$household" />
-                                    </p>
+                            <a href="{{ $item->url ?: url('/calendar') }}" class="flex items-center justify-between py-2.5 text-sm transition-colors hover:bg-current/5 rounded-xl px-2 -mx-2">
+                                <div class="min-w-0 flex items-center gap-2.5">
+                                    <span class="size-2 shrink-0 rounded-full" style="background-color: {{ $item->color ?: '#28543e' }};"></span>
+                                    <div class="min-w-0">
+                                        <p class="font-medium text-current truncate">{{ $item->title }}</p>
+                                        <p class="text-xs text-[#637067] dark:text-[#b2beb2]">
+                                            @if ($item->allDay)
+                                                <x-date :value="$item->start" :timezone="$household?->timezone" />
+                                            @else
+                                                <x-datetime :value="$item->start" :timezone="$household?->timezone" />
+                                            @endif
+                                        </p>
+                                    </div>
                                 </div>
                                 <span class="ml-3 shrink-0 rounded-full bg-current/10 px-2 py-0.5 text-xs text-current/80">
-                                    {{ $item->sourceKey }}
+                                    {{ __($item->sourceKey) }}
                                 </span>
-                            </div>
+                            </a>
                         @endforeach
                     </div>
                 @endif
@@ -83,17 +90,24 @@
                 @else
                     <div class="divide-y divide-current/10">
                         @foreach ($upcomingWeek as $item)
-                            <div class="flex items-center justify-between py-2.5 text-sm">
-                                <div class="min-w-0">
-                                    <p class="font-medium text-current truncate">{{ $item->title }}</p>
-                                    <p class="text-xs text-[#637067] dark:text-[#b2beb2]">
-                                        <x-datetime :value="$item->start" :household="$household" />
-                                    </p>
+                            <a href="{{ $item->url ?: url('/calendar') }}" class="flex items-center justify-between py-2.5 text-sm transition-colors hover:bg-current/5 rounded-xl px-2 -mx-2">
+                                <div class="min-w-0 flex items-center gap-2.5">
+                                    <span class="size-2 shrink-0 rounded-full" style="background-color: {{ $item->color ?: '#28543e' }};"></span>
+                                    <div class="min-w-0">
+                                        <p class="font-medium text-current truncate">{{ $item->title }}</p>
+                                        <p class="text-xs text-[#637067] dark:text-[#b2beb2]">
+                                            @if ($item->allDay)
+                                                <x-date :value="$item->start" :timezone="$household?->timezone" />
+                                            @else
+                                                <x-datetime :value="$item->start" :timezone="$household?->timezone" />
+                                            @endif
+                                        </p>
+                                    </div>
                                 </div>
                                 <span class="ml-3 shrink-0 rounded-full bg-current/10 px-2 py-0.5 text-xs text-current/80">
-                                    {{ $item->sourceKey }}
+                                    {{ __($item->sourceKey) }}
                                 </span>
-                            </div>
+                            </a>
                         @endforeach
                     </div>
                 @endif
@@ -113,7 +127,7 @@
                 </div>
                 <div class="rounded-2xl border border-current/10 bg-current/5 p-4">
                     <span class="block text-xs text-[#637067] dark:text-[#b2beb2]">{{ __('Kapasitas Anggota') }}</span>
-                    <span class="mt-1 block font-semibold text-base">{{ $household?->members?->count() ?? 1 }} / 2</span>
+                    <span class="mt-1 block font-semibold text-base">{{ $household?->members_count ?? 1 }} / 2</span>
                 </div>
             </div>
         </x-card>

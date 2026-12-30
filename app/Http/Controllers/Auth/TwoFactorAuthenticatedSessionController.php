@@ -22,11 +22,17 @@ final class TwoFactorAuthenticatedSessionController extends Controller
 
     public function create(Request $request): View|RedirectResponse
     {
-        if (! $request->session()->has('login.id')) {
+        $userId = $request->session()->get('login.id');
+        if (! $userId) {
             return redirect()->route('login');
         }
 
-        return view('auth.two-factor-challenge');
+        /** @var User|null $user */
+        $user = User::find($userId);
+
+        return view('auth.two-factor-challenge', [
+            'method' => $user?->activeTwoFactorMethod() ?? 'email',
+        ]);
     }
 
     public function store(Request $request): RedirectResponse
@@ -40,14 +46,19 @@ final class TwoFactorAuthenticatedSessionController extends Controller
         /** @var User|null $user */
         $user = User::find($userId);
 
-        if ($user === null || ! $user->two_factor_email_enabled) {
+        if ($user === null || $user->isDisabled() || ! $user->hasTwoFactorEnabled()) {
             $request->session()->forget(['login.id', 'login.remember']);
 
-            return redirect()->route('login');
+            return redirect()->route('login')->withErrors(
+                $user !== null && $user->isDisabled()
+                    ? ['email' => __('Akun Anda telah dinonaktifkan oleh administrator sistem.')]
+                    : []
+            );
         }
 
         $code = (string) $request->input('code', '');
         $recoveryCode = (string) $request->input('recovery_code', '');
+        $method = $user->activeTwoFactorMethod();
 
         if (! empty($recoveryCode)) {
             $valid = $this->twoFactorService->verifyRecoveryCode($user, $recoveryCode);
@@ -59,29 +70,45 @@ final class TwoFactorAuthenticatedSessionController extends Controller
             }
         } elseif (! empty($code)) {
             if ($user->two_factor_attempts >= TwoFactorAuthService::MAX_ATTEMPTS) {
+                $limitMsg = $method === 'totp'
+                    ? __('Batas 5 kali percobaan terlampaui. Gunakan kode pemulihan atau coba login ulang.')
+                    : __('Batas 5 kali percobaan terlampaui. Silakan klik kirim ulang kode baru.');
+
                 throw ValidationException::withMessages([
-                    'code' => [__('Batas 5 kali percobaan terlampaui. Silakan klik kirim ulang kode baru.')],
+                    'code' => [$limitMsg],
                 ]);
             }
 
-            if ($user->two_factor_otp_expires_at === null || $user->two_factor_otp_expires_at->isPast()) {
-                throw ValidationException::withMessages([
-                    'code' => [__('Kode OTP telah kadaluarsa (berlaku 10 menit). Silakan klik kirim ulang kode.')],
-                ]);
-            }
+            if ($method === 'totp') {
+                $valid = $this->twoFactorService->verifyTotp($user, $code);
 
-            $valid = $this->twoFactorService->verifyOtp($user, $code);
+                if (! $valid) {
+                    $remaining = max(0, TwoFactorAuthService::MAX_ATTEMPTS - (int) $user->fresh()->two_factor_attempts);
 
-            if (! $valid) {
-                $remaining = max(0, TwoFactorAuthService::MAX_ATTEMPTS - (int) $user->fresh()->two_factor_attempts);
+                    throw ValidationException::withMessages([
+                        'code' => [__("Kode Authenticator salah. Sisa kesempatan: {$remaining}.")],
+                    ]);
+                }
+            } else {
+                if ($user->two_factor_otp_expires_at === null || $user->two_factor_otp_expires_at->isPast()) {
+                    throw ValidationException::withMessages([
+                        'code' => [__('Kode OTP telah kadaluarsa (berlaku 10 menit). Silakan klik kirim ulang kode.')],
+                    ]);
+                }
 
-                throw ValidationException::withMessages([
-                    'code' => [__("Kode verifikasi OTP salah. Sisa kesempatan: {$remaining}.")],
-                ]);
+                $valid = $this->twoFactorService->verifyOtp($user, $code);
+
+                if (! $valid) {
+                    $remaining = max(0, TwoFactorAuthService::MAX_ATTEMPTS - (int) $user->fresh()->two_factor_attempts);
+
+                    throw ValidationException::withMessages([
+                        'code' => [__("Kode verifikasi OTP salah. Sisa kesempatan: {$remaining}.")],
+                    ]);
+                }
             }
         } else {
             throw ValidationException::withMessages([
-                'code' => [__('Masukkan kode verifikasi OTP 6 digit atau kode pemulihan.')],
+                'code' => [__('Masukkan kode verifikasi 6 digit atau kode pemulihan.')],
             ]);
         }
 
@@ -106,8 +133,14 @@ final class TwoFactorAuthenticatedSessionController extends Controller
         /** @var User|null $user */
         $user = User::find($userId);
 
-        if ($user === null || ! $user->two_factor_email_enabled) {
+        if ($user === null || $user->isDisabled() || ! $user->hasTwoFactorEnabled()) {
+            $request->session()->forget(['login.id', 'login.remember']);
+
             return redirect()->route('login');
+        }
+
+        if ($user->activeTwoFactorMethod() === 'totp') {
+            return back()->with('status', __('Akun Anda menggunakan aplikasi Authenticator (TOTP). Masukkan kode 6 digit yang tampil di aplikasi Authenticator Anda.'));
         }
 
         $this->twoFactorService->generateAndSendOtp($user);

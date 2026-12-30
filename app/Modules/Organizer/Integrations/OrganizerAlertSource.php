@@ -30,7 +30,8 @@ final class OrganizerAlertSource implements AlertSource
         return app(HouseholdContext::class)->runInContext($h, function () use ($h): iterable {
             try {
                 $alerts = [];
-                $todayStr = CarbonImmutable::now()->toDateString();
+                $tz = $h->timezone ?: 'Asia/Jakarta';
+                $todayStr = CarbonImmutable::now($tz)->toDateString();
 
                 // 1. Overdue tasks
                 $overdueCount = Task::query()

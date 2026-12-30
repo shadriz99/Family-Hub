@@ -11,6 +11,7 @@ final readonly class Alert
         public string $title,
         public string $url,
         public string $sourceKey,
+        public ?string $body = null,
     ) {
     }
 }

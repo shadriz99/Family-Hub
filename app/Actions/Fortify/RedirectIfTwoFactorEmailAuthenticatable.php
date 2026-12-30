@@ -29,7 +29,7 @@ final class RedirectIfTwoFactorEmailAuthenticatable
     {
         $user = $this->validateCredentials($request);
 
-        if ($user !== null && $user->two_factor_email_enabled) {
+        if ($user !== null && $user->hasTwoFactorEnabled()) {
             return $this->twoFactorChallengeResponse($request, $user);
         }
 
@@ -55,9 +55,11 @@ final class RedirectIfTwoFactorEmailAuthenticatable
         return null;
     }
 
-    protected function twoFactorChallengeResponse(Request $request, User $user)
+    protected function twoFactorChallengeResponse(Request $request, User $user): mixed
     {
-        $this->twoFactorService->generateAndSendOtp($user);
+        if ($user->activeTwoFactorMethod() === 'email') {
+            $this->twoFactorService->generateAndSendOtp($user);
+        }
 
         $request->session()->put([
             'login.id' => $user->getKey(),

@@ -17,6 +17,7 @@ use App\Modules\Asset\Listeners\SeedDefaultAssetDataListener;
 use App\Modules\Asset\Livewire\Assets\Form as AssetForm;
 use App\Modules\Asset\Livewire\Assets\Index as AssetIndex;
 use App\Modules\Asset\Livewire\Assets\Show as AssetShow;
+use App\Modules\Asset\Livewire\Categories\Index as CategoryIndex;
 use App\Modules\Asset\Livewire\Documents\Form as DocumentForm;
 use App\Modules\Asset\Livewire\Documents\Index as DocumentIndex;
 use App\Modules\Asset\Livewire\Documents\Show as DocumentShow;
@@ -26,6 +27,8 @@ use App\Modules\Asset\Livewire\Issues\Show as IssueShow;
 use App\Modules\Asset\Livewire\Locations\Index as LocationIndex;
 use App\Modules\Asset\Livewire\Maintenance\Form as MaintenanceForm;
 use App\Modules\Asset\Livewire\Maintenance\Index as MaintenanceIndex;
+use App\Modules\Asset\Livewire\MediaAttachments;
+use App\Modules\Asset\Livewire\QuickMeterLog;
 use App\Modules\Asset\Livewire\Services\Form as ServiceForm;
 use App\Modules\Asset\Livewire\Vendors\Form as VendorForm;
 use App\Modules\Asset\Livewire\Vendors\Index as VendorIndex;
@@ -87,6 +90,9 @@ final class AssetServiceProvider extends ServiceProvider
         Livewire::component('asset.vendors.form', VendorForm::class);
         Livewire::component('asset.vendors.show', VendorShow::class);
         Livewire::component('asset.locations.index', LocationIndex::class);
+        Livewire::component('asset.categories.index', CategoryIndex::class);
+        Livewire::component('asset.quick-meter-log', QuickMeterLog::class);
+        Livewire::component('asset.media-attachments', MediaAttachments::class);
 
         // Register console commands
         if ($this->app->runningInConsole()) {

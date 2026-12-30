@@ -28,32 +28,29 @@ final class Overview extends Component
         $resolver = PeriodResolver::for($household);
         $currentPeriod = $resolver->current();
 
-        $accounts = Account::query()
-            ->where('household_id', $household->id)
-            ->whereNull('archived_at')
-            ->orderBy('sort_order')
-            ->get()
-            ->map(function (Account $account) use ($balanceService): array {
-                return [
-                    'account' => $account,
-                    'balance' => $balanceService->getBalance($account),
-                ];
-            });
-
-        $operationalBalance = $balanceService->getOperationalBalance($household);
-        $savingsBalance = $balanceService->getSavingsBalance($household);
-        $totalCombined = $balanceService->getTotalCombinedBalance($household);
+        $balanceSummary = $balanceService->getSummaryForHousehold($household);
+        $accounts = $balanceSummary['accounts'];
+        $operationalBalance = $balanceSummary['operational'];
+        $savingsBalance = $balanceSummary['savings'];
+        $totalCombined = $balanceSummary['combined'];
 
         $latestTransactions = Transaction::query()
             ->where('household_id', $household->id)
-            ->with(['account', 'category', 'creator'])
+            ->with([
+                'account' => static fn ($q) => $q->withTrashed(),
+                'toAccount' => static fn ($q) => $q->withTrashed(),
+                'category' => static fn ($q) => $q->withTrashed(),
+                'creator',
+            ])
             ->orderByDesc('occurred_on')
             ->orderByDesc('created_at')
             ->limit(5)
             ->get();
 
-        $today = CarbonImmutable::now($household->timezone)->toDateString();
-        $next7Days = CarbonImmutable::now($household->timezone)->addDays(7)->toDateString();
+        $tz = $household->timezone ?: 'Asia/Jakarta';
+        $nowLocal = CarbonImmutable::now($tz);
+        $today = $nowLocal->toDateString();
+        $next7Days = $nowLocal->addDays(7)->toDateString();
 
         $upcomingObligations = PlannedItem::query()
             ->where('household_id', $household->id)

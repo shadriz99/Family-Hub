@@ -34,6 +34,11 @@ final class AssetMaintenanceCalendarSource implements CalendarSource
 
         return app(HouseholdContext::class)->runInContext($h, function () use ($h, $from, $to): iterable {
             try {
+                $tz = $h->timezone ?: 'Asia/Jakarta';
+                $today = CarbonImmutable::parse(CarbonImmutable::now($tz)->toDateString())->startOfDay();
+                $fromStr = $from->toDateString();
+                $toStr = $to->toDateString();
+
                 $plans = MaintenancePlan::query()
                     ->with('asset')
                     ->where('household_id', $h->id)
@@ -48,8 +53,9 @@ final class AssetMaintenanceCalendarSource implements CalendarSource
                         continue;
                     }
 
-                    if ($effectiveDate->between($from, $to)) {
-                        $status = $plan->computedStatus();
+                    $effStr = $effectiveDate->toDateString();
+                    if ($effStr >= $fromStr && $effStr <= $toStr) {
+                        $status = $plan->computedStatus($today, $plan->asset?->current_meter, $tz);
                         $color = $status === PlanStatus::Overdue ? '#E11D48' : '#EA580C';
                         $assetName = $plan->asset->name ?? 'Aset';
 

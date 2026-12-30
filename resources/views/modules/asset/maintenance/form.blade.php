@@ -68,7 +68,7 @@
                 {{-- Interval Meter --}}
                 @if(in_array($trigger, ['meter', 'time_or_meter']))
                     <div class="sm:col-span-2">
-                        <label class="block text-xs font-semibold text-[#263c32] dark:text-[#b2beb2] mb-1">Interval Meter (km/jam)</label>
+                        <label class="block text-xs font-semibold text-[#263c32] dark:text-[#b2beb2] mb-1">Interval Meter ({{ $asset->meter_unit?->label() ?? 'km' }})</label>
                         <input type="number" wire:model="meter_interval" min="10" placeholder="mis. 2000 atau 5000" class="w-full rounded-xl border border-current/10 bg-current/5 px-3.5 py-2 text-sm text-[#263c32] focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:bg-[#fffefa] focus:outline-hidden dark:bg-current/5 dark:text-[#f3f1e8]" />
                     </div>
                 @endif

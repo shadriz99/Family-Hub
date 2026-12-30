@@ -34,7 +34,8 @@ it('creates a household with its owner and initial finance period', function ():
         ->and($member->color)->toBe(MemberRole::Owner->color())
         ->and($member->user->is($owner))->toBeTrue()
         ->and($setting->start_day)->toBe(25)
-        ->and($setting->effective_on->toDateString())->toBe('2026-10-26');
+        ->and($setting->effective_on->toDateString())->toBe('2026-10-25')
+        ->and($setting->ends_on?->toDateString())->toBe('2026-11-24');
 
     $log = Activity::query()->sole();
     expect($log->subject->is($household))->toBeTrue()

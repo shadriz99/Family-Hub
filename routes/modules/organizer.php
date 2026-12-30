@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Modules\Organizer\Http\Controllers\CalendarExportController;
+use App\Modules\Organizer\Http\Controllers\NoteMediaController;
+use App\Modules\Organizer\Livewire\Calendar\EventForm as CalendarEventForm;
 use App\Modules\Organizer\Livewire\Calendar\Index as CalendarIndex;
 use App\Modules\Organizer\Livewire\Notes\Editor as NoteEditor;
 use App\Modules\Organizer\Livewire\Notes\Index as NotesIndex;
@@ -28,6 +30,8 @@ Route::middleware(['auth', 'verified', 'onboarded'])->group(function (): void {
     Route::get('/notes/{id}', NoteEditor::class)->name('notes.edit');
     Route::get('/organizer/notes', NotesIndex::class)->name('organizer.notes.index');
     Route::get('/organizer/notes/create', NoteEditor::class)->name('organizer.notes.create');
+    Route::get('/organizer/notes/media/{media}', [NoteMediaController::class, 'show'])->name('organizer.notes.media.show');
+    Route::delete('/organizer/notes/media/{media}', [NoteMediaController::class, 'destroy'])->name('organizer.notes.media.destroy');
     Route::get('/organizer/notes/{id}', NoteEditor::class)->name('organizer.notes.edit');
 
     // Shopping
@@ -38,9 +42,15 @@ Route::middleware(['auth', 'verified', 'onboarded'])->group(function (): void {
     Route::get('/organizer/shopping/create', fn () => redirect()->route('organizer.shopping.index'));
     Route::get('/organizer/shopping/{id}', ShoppingShow::class)->name('organizer.shopping.show');
 
-    // Calendar
+    // Calendar & Events
     Route::get('/calendar', CalendarIndex::class)->name('calendar.index');
     Route::get('/calendar/export', CalendarExportController::class)->name('calendar.export');
+    Route::get('/organizer/calendar', CalendarIndex::class)->name('organizer.calendar.index');
+    Route::get('/organizer/calendar/export', CalendarExportController::class)->name('organizer.calendar.export');
+    Route::get('/events/create', CalendarEventForm::class)->name('events.create');
+    Route::get('/events/{id}', CalendarEventForm::class)->name('events.show');
+    Route::get('/organizer/events/create', CalendarEventForm::class)->name('organizer.events.create');
+    Route::get('/organizer/events/{id}', CalendarEventForm::class)->name('organizer.events.show');
 
     // Reminders
     Route::get('/reminders', RemindersIndex::class)->name('reminders.index');

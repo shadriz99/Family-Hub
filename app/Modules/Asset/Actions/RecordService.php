@@ -64,12 +64,37 @@ final class RecordService
                 ? (int) $data['meter_reading']
                 : null;
 
+            // 0. Validasi kepemilikan MaintenancePlan & Issue terhadap aset & household
+            $plan = null;
+            if (! empty($data['maintenance_plan_id'])) {
+                $plan = MaintenancePlan::where('household_id', $asset->household_id)
+                    ->where('asset_id', $asset->id)
+                    ->where('id', $data['maintenance_plan_id'])
+                    ->first();
+
+                if ($plan === null) {
+                    throw new \InvalidArgumentException('Maintenance plan does not belong to the given asset and household.');
+                }
+            }
+
+            $issue = null;
+            if (! empty($data['issue_id'])) {
+                $issue = Issue::where('household_id', $asset->household_id)
+                    ->where('asset_id', $asset->id)
+                    ->where('id', $data['issue_id'])
+                    ->first();
+
+                if ($issue === null) {
+                    throw new \InvalidArgumentException('Issue does not belong to the given asset and household.');
+                }
+            }
+
             // 1. Buat catatan servis
             $record = ServiceRecord::create([
                 'household_id' => $asset->household_id,
                 'asset_id' => $asset->id,
-                'maintenance_plan_id' => $data['maintenance_plan_id'] ?? null,
-                'issue_id' => $data['issue_id'] ?? null,
+                'maintenance_plan_id' => $plan?->id,
+                'issue_id' => $issue?->id,
                 'type' => $type,
                 'performed_on' => $performedOn,
                 'meter_reading' => $meterReading,
@@ -118,60 +143,53 @@ final class RecordService
             }
 
             // 4. Update MaintenancePlan jika ada (BR-AST-020, BR-AST-013)
-            $plan = null;
-            if (! empty($data['maintenance_plan_id'])) {
-                $plan = MaintenancePlan::where('id', $data['maintenance_plan_id'])->first();
-                if ($plan) {
-                    // BR-AST-020: hanya update last_done jika performed_on >= last_done_on saat ini
-                    $isNewer = $plan->last_done_on === null || $performedOn->gte($plan->last_done_on);
-                    if ($isNewer) {
-                        $plan->last_done_on = $performedOn;
-                        if ($meterReading !== null) {
-                            $plan->last_done_meter = $meterReading;
-                        }
-                        // Reset snooze (BR-AST-013)
-                        $plan->snoozed_until = null;
+            if ($plan !== null) {
+                // BR-AST-020: hanya update last_done jika performed_on >= last_done_on saat ini
+                $isNewer = $plan->last_done_on === null || $performedOn->gte($plan->last_done_on);
+                if ($isNewer) {
+                    $plan->last_done_on = $performedOn;
+                    if ($meterReading !== null) {
+                        $plan->last_done_meter = $meterReading;
+                    }
+                    // Reset snooze (BR-AST-013)
+                    $plan->snoozed_until = null;
 
-                        // Hitung next due date & meter berikutnya
-                        $plan->next_due_on = $plan->calculateNextDueDate($performedOn);
-                        if ($meterReading !== null) {
-                            $plan->next_due_meter = $plan->calculateNextDueMeter($meterReading);
-                        }
+                    // Hitung next due date & meter berikutnya
+                    $plan->next_due_on = $plan->calculateNextDueDate($performedOn);
+                    if ($meterReading !== null) {
+                        $plan->next_due_meter = $plan->calculateNextDueMeter($meterReading);
+                    }
 
-                        $plan->save();
+                    $plan->save();
 
-                        // BR-AST-030: Upsert PlannedItem ke Finance untuk jadwal servis berikutnya
-                        if ($plan->add_to_finance_plan && $plan->estimated_cost && $plan->next_due_on) {
-                            $catId = $data['category_id']
-                                ?? $this->financeGateway->defaultCategoryId('asset_maintenance')
-                                ?? '';
+                    // BR-AST-030: Upsert PlannedItem ke Finance untuk jadwal servis berikutnya
+                    if ($plan->add_to_finance_plan && $plan->estimated_cost && $plan->next_due_on) {
+                        $catId = $data['category_id']
+                            ?? $this->financeGateway->defaultCategoryId('asset_maintenance')
+                            ?? '';
 
-                            if ($catId !== '') {
-                                $this->financeGateway->upsertPlannedExpense(new PlannedExpenseData(
-                                    name: "Perawatan: {$plan->name} – {$asset->name}",
-                                    categoryId: $catId,
-                                    accountId: $data['account_id'] ?? null,
-                                    amount: $plan->estimated_cost,
-                                    dueDate: $plan->next_due_on,
-                                    sourceType: 'asset_maintenance',
-                                    sourceId: $plan->id,
-                                ));
-                            }
+                        if ($catId !== '') {
+                            $this->financeGateway->upsertPlannedExpense(new PlannedExpenseData(
+                                name: "Perawatan: {$plan->name} – {$asset->name}",
+                                categoryId: $catId,
+                                accountId: $data['account_id'] ?? null,
+                                amount: $plan->estimated_cost,
+                                dueDate: $plan->next_due_on,
+                                sourceType: 'asset_maintenance',
+                                sourceId: $plan->id,
+                            ));
                         }
                     }
                 }
             }
 
             // 5. Update Issue jika ada (US-AST-05 AC4)
-            if (! empty($data['issue_id'])) {
-                $issue = Issue::where('id', $data['issue_id'])->first();
-                if ($issue) {
-                    $issue->update([
-                        'status' => IssueStatus::Resolved,
-                        'resolved_on' => $performedOn,
-                        'resolution_note' => 'Diselesaikan melalui catatan servis',
-                    ]);
-                }
+            if ($issue !== null) {
+                $issue->update([
+                    'status' => IssueStatus::Resolved,
+                    'resolved_on' => $performedOn,
+                    'resolution_note' => 'Diselesaikan melalui catatan servis',
+                ]);
             }
 
             // 6. Pencatatan transaksi pengeluaran ke Finance (US-AST-05 AC2, AC3)

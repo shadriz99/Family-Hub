@@ -40,7 +40,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * @property CarbonImmutable|null $updated_at
  * @property CarbonImmutable|null $deleted_at
  * @property-read Household $household
- * @property-read Category $category
+ * @property-read Category|null $category
  * @property-read Account|null $account
  * @property-read User|null $creator
  */
@@ -99,11 +99,25 @@ class PlannedItem extends Model
         return max(0, $this->amount - $this->paid_amount);
     }
 
-    public function isOverdue(): bool
+    public function isOverdue(?string $timezone = null): bool
     {
-        return in_array($this->status, [PlannedStatus::Planned, PlannedStatus::Partial], true)
-            && $this->due_date->isPast()
-            && ! $this->due_date->isToday();
+        if (! in_array($this->status, [PlannedStatus::Planned, PlannedStatus::Partial], true)) {
+            return false;
+        }
+
+        $tz = $timezone;
+        if ($tz === null || $tz === '') {
+            if ($this->relationLoaded('household')) {
+                $tz = $this->household->timezone;
+            } else {
+                $currentHousehold = app(\App\Core\Support\HouseholdContext::class)->currentOrNull();
+                $tz = $currentHousehold !== null ? $currentHousehold->timezone : $this->household->timezone;
+            }
+        }
+
+        $today = CarbonImmutable::now($tz ?: 'Asia/Jakarta')->toDateString();
+
+        return $this->due_date->toDateString() < $today;
     }
 
     /** @return BelongsTo<Category, $this> */

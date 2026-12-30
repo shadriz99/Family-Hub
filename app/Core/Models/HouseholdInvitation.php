@@ -54,6 +54,6 @@ class HouseholdInvitation extends Model
 
     public static function findByToken(string $token): ?self
     {
-        return static::query()->where('token_hash', hash('sha256', $token))->first();
+        return static::query()->with('household')->where('token_hash', hash('sha256', $token))->first();
     }
 }

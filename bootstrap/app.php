@@ -24,6 +24,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
         $middleware->validateCsrfTokens(except: [
             'telegram/webhook',
+            'pwa/share-receipt',
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

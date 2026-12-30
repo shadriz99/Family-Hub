@@ -64,11 +64,15 @@ final class GenerateLoanInstallments
                 $period = $resolver->forDate($dueDate)->key;
                 $isPaidBefore = ($k <= $paidBeforeCount);
 
-                $item = PlannedItem::query()
+                $item = PlannedItem::withTrashed()
                     ->where('source_type', PlannedSource::Loan)
                     ->where('source_id', $loan->id)
                     ->where('sequence', $k)
                     ->first();
+
+                if ($item !== null && $item->trashed()) {
+                    $item->restore();
+                }
 
                 if ($item === null) {
                     $item = new PlannedItem();
@@ -105,12 +109,25 @@ final class GenerateLoanInstallments
                 $items[] = $item;
             }
 
+            // Prune orphan unpaid installments if installment_count decreased
+            PlannedItem::query()
+                ->where('household_id', $loan->household_id)
+                ->where('source_type', PlannedSource::Loan)
+                ->where('source_id', $loan->id)
+                ->where('sequence', '>', $n)
+                ->where('status', PlannedStatus::Planned)
+                ->where('paid_amount', 0)
+                ->delete();
+
             if ($paidBeforeCount === $n) {
                 $loan->status = LoanStatus::PaidOff;
-                $loan->paid_off_at = CarbonImmutable::now();
+                $loan->paid_off_at = CarbonImmutable::now($household->timezone ?: 'Asia/Jakarta');
                 $loan->save();
 
-                LoanPaidOff::dispatch($loan->id);
+                $loanId = $loan->id;
+                DB::afterCommit(static function () use ($loanId): void {
+                    LoanPaidOff::dispatch($loanId);
+                });
             }
 
             return $items;

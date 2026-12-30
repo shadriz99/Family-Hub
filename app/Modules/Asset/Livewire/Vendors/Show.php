@@ -10,12 +10,15 @@ use App\Modules\Asset\Models\Vendor;
 use App\Modules\Asset\Services\WhatsAppLinkGenerator;
 use Illuminate\Contracts\View\View;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 #[Layout('layouts.app')]
 final class Show extends Component
 {
+    #[Locked]
     public string $vendorId;
+
     public ?string $selectedAssetId = null;
 
     public function mount(string $vendor): void
@@ -30,12 +33,12 @@ final class Show extends Component
         $household = app(HouseholdContext::class)->currentOrNull();
         $user = auth()->user();
 
-        $vendor = Vendor::with(['serviceRecords.asset'])
+        $vendor = Vendor::with(['serviceRecords.asset', 'issues.asset'])
             ->where('household_id', $household?->id)
             ->findOrFail($this->vendorId);
 
         $totalSpent = $vendor->serviceRecords->sum('cost');
-        $assets = Asset::where('household_id', $household?->id)->orderBy('name')->get();
+        $assets = Asset::with('location')->where('household_id', $household?->id)->orderBy('name')->get();
 
         $selectedAsset = $this->selectedAssetId ? $assets->firstWhere('id', $this->selectedAssetId) : null;
         $whatsappUrl = null;

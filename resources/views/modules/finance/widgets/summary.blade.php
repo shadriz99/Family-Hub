@@ -25,23 +25,23 @@
     </div>
 
     {{-- Saldo Cards --}}
-    <div class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <div class="rounded-2xl border border-current/10 bg-current/5 p-3">
-            <span class="text-xs font-medium text-[#637067] dark:text-[#b2beb2]">{{ __('Saldo Operasional') }}</span>
+    <div class="mt-4 grid grid-cols-2 gap-3">
+        <div class="min-w-0 rounded-2xl border border-current/10 bg-current/5 p-3">
+            <span class="block text-xs font-medium text-[#637067] dark:text-[#b2beb2]">{{ __('Saldo Operasional') }}</span>
             <div class="mt-1 text-base sm:text-lg font-bold tracking-tight text-[#263c32] dark:text-[#f3f1e8]">
                 <x-money :amount="$operationalBalance" />
             </div>
         </div>
 
-        <div class="rounded-2xl border border-current/10 bg-current/5 p-3">
-            <span class="text-xs font-medium text-[#637067] dark:text-[#b2beb2]">{{ __('Saldo Tabungan') }}</span>
+        <div class="min-w-0 rounded-2xl border border-current/10 bg-current/5 p-3">
+            <span class="block text-xs font-medium text-[#637067] dark:text-[#b2beb2]">{{ __('Saldo Tabungan') }}</span>
             <div class="mt-1 text-base sm:text-lg font-bold tracking-tight text-[#28543e] dark:text-[#bad6ae]">
                 <x-money :amount="$savingsBalance" />
             </div>
         </div>
 
-        <div class="col-span-2 sm:col-span-1 rounded-2xl border border-current/10 bg-current/5 p-3">
-            <span class="text-xs font-medium text-[#637067] dark:text-[#b2beb2]">{{ __('Total Gabungan') }}</span>
+        <div class="col-span-2 rounded-2xl border border-current/10 bg-current/5 p-3">
+            <span class="block text-xs font-medium text-[#637067] dark:text-[#b2beb2]">{{ __('Total Gabungan') }}</span>
             <div class="mt-1 text-base sm:text-lg font-bold tracking-tight text-current/80">
                 <x-money :amount="$totalCombined" />
             </div>
@@ -57,11 +57,11 @@
                 <span class="text-xs opacity-80 block sm:inline sm:ml-1">{{ __('periode ini') }}</span>
             </div>
         </div>
-        <div class="text-right">
-            <span class="text-sm font-bold">
+        <div class="shrink-0 text-right">
+            <span class="text-sm font-bold whitespace-nowrap">
                 <x-money :amount="$unpaidTotal" />
             </span>
-            <a href="{{ route('finance.plan.index') }}" class="block text-xs font-semibold text-[#28543e] underline dark:text-[#bad6ae]">
+            <a href="{{ route('finance.plan.index') }}" class="block whitespace-nowrap text-xs font-semibold text-[#28543e] underline dark:text-[#bad6ae]">
                 {{ __('Buka Rencana') }} &rarr;
             </a>
         </div>

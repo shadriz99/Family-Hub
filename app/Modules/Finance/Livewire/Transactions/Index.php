@@ -7,12 +7,11 @@ namespace App\Modules\Finance\Livewire\Transactions;
 use App\Core\Support\HouseholdContext;
 use App\Core\Support\Period;
 use App\Core\Support\PeriodResolver;
+use App\Modules\Finance\Actions\DeleteTransaction;
 use App\Modules\Finance\Enums\TransactionType;
-use App\Modules\Finance\Events\TransactionDeleted;
 use App\Modules\Finance\Models\Account;
 use App\Modules\Finance\Models\Category;
 use App\Modules\Finance\Models\Transaction;
-use App\Modules\Finance\Services\AccountBalanceService;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Livewire\Component;
@@ -59,17 +58,37 @@ final class Index extends Component
         }
     }
 
-    public function updatingSearch(): void
+    public function updatedSearch(): void
     {
         $this->resetPage();
     }
 
-    public function updatingType(): void
+    public function updatedType(): void
     {
         $this->resetPage();
     }
 
-    public function undoLastTransaction(AccountBalanceService $balanceService, HouseholdContext $context): void
+    public function updatedAccountId(): void
+    {
+        $this->resetPage();
+    }
+
+    public function updatedCategoryId(): void
+    {
+        $this->resetPage();
+    }
+
+    public function updatedCreatedBy(): void
+    {
+        $this->resetPage();
+    }
+
+    public function updatedPeriodKey(): void
+    {
+        $this->resetPage();
+    }
+
+    public function undoLastTransaction(DeleteTransaction $deleteAction, HouseholdContext $context): void
     {
         if ($this->undoTransactionId === null) {
             return;
@@ -81,21 +100,7 @@ final class Index extends Component
             ->find($this->undoTransactionId);
 
         if ($tx !== null) {
-            $accId = $tx->account_id;
-            $toAccId = $tx->to_account_id;
-            $plannedId = $tx->planned_item_id;
-            $catId = $tx->category_id;
-            $txId = $tx->id;
-
-            $tx->delete();
-
-            $balanceService->bustCache($accId);
-            if ($toAccId !== null) {
-                $balanceService->bustCache($toAccId);
-            }
-
-            TransactionDeleted::dispatch($txId, $accId, $toAccId, $plannedId, $catId);
-
+            $deleteAction->execute($tx);
             session()->flash('message', 'Transaksi berhasil dibatalkan.');
         }
 
@@ -119,7 +124,14 @@ final class Index extends Component
                 $period->start->toDateString(),
                 $period->end->toDateString(),
             ])
-            ->with(['account', 'toAccount', 'category.parent', 'creator', 'plannedItem'])
+            ->with([
+                'account' => static fn ($q) => $q->withTrashed(),
+                'toAccount' => static fn ($q) => $q->withTrashed(),
+                'category' => static fn ($q) => $q->withTrashed()->with(['parent' => static fn ($pq) => $pq->withTrashed()]),
+                'splits.category' => static fn ($q) => $q->withTrashed(),
+                'creator',
+                'plannedItem',
+            ])
             ->orderByDesc('occurred_on')
             ->orderByDesc('created_at');
 
@@ -135,7 +147,23 @@ final class Index extends Component
         }
 
         if ($this->category_id) {
-            $query->where('category_id', $this->category_id);
+            $catId = $this->category_id;
+            $matchingCategoryIds = Category::withTrashed()
+                ->where('household_id', $household->id)
+                ->where(static function ($q) use ($catId): void {
+                    $q->where('id', $catId)->orWhere('parent_id', $catId);
+                })
+                ->pluck('id')
+                ->all();
+
+            if ($matchingCategoryIds === []) {
+                $matchingCategoryIds = [$catId];
+            }
+
+            $query->where(static function ($q) use ($matchingCategoryIds): void {
+                $q->whereIn('category_id', $matchingCategoryIds)
+                    ->orWhereHas('splits', static fn ($sq) => $sq->whereIn('category_id', $matchingCategoryIds));
+            });
         }
 
         if ($this->created_by) {

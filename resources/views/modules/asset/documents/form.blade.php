@@ -74,6 +74,16 @@
                     <input type="date" wire:model="expires_on" class="w-full rounded-xl border border-current/10 bg-current/5 px-3.5 py-2 text-sm text-[#263c32] focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:outline-hidden dark:bg-current/5 dark:text-[#f3f1e8]" />
                 </div>
 
+                {{-- Hari Pengingat (remind_days) --}}
+                <div class="sm:col-span-2">
+                    <label class="block text-xs font-semibold text-[#263c32] dark:text-[#b2beb2] mb-1">Ingatkan Sebelum Kedaluwarsa (Hari)</label>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <input type="number" min="0" max="365" wire:model="remind_days_lead" class="w-32 rounded-xl border border-current/10 bg-current/5 px-3.5 py-2 text-sm text-[#263c32] focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:outline-hidden dark:bg-current/5 dark:text-[#f3f1e8]" />
+                        <span class="text-xs text-[#637067]">hari sebelum tanggal kedaluwarsa (notifikasi pukul 08:00 waktu rumah tangga).</span>
+                    </div>
+                    @error('remind_days_lead') <span class="text-xs text-rose-500">{{ $message }}</span> @enderror
+                </div>
+
                 {{-- Estimasi Biaya Perpanjangan & Integrasi Finance --}}
                 <div>
                     <label class="block text-xs font-semibold text-[#263c32] dark:text-[#b2beb2] mb-1">Estimasi Biaya Perpanjang (Rp)</label>

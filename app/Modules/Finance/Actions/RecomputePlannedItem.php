@@ -40,7 +40,7 @@ final class RecomputePlannedItem
             $newStatus = $previousStatus;
             $settledAt = $freshItem->settled_at;
 
-            if ($paidAmount >= $freshItem->amount) {
+            if ($freshItem->amount > 0 && $paidAmount >= $freshItem->amount) {
                 $newStatus = PlannedStatus::Paid;
                 if ($settledAt === null) {
                     $settledAt = CarbonImmutable::now();
@@ -63,7 +63,8 @@ final class RecomputePlannedItem
 
             // Emit PlannedItemSettled if newly paid
             if ($newStatus === PlannedStatus::Paid && $previousStatus !== PlannedStatus::Paid) {
-                PlannedItemSettled::dispatch($freshItem->id);
+                $settledId = $freshItem->id;
+                DB::afterCommit(static fn () => PlannedItemSettled::dispatch($settledId));
             }
 
             // Check loan auto paid_off if source is loan
@@ -91,18 +92,26 @@ final class RecomputePlannedItem
             return;
         }
 
-        $allPaid = $allInstallments->every(
+        $allSettled = $allInstallments->every(
+            fn (PlannedItem $item) => $item->status === PlannedStatus::Paid
+                || $item->status === PlannedStatus::Cancelled
+                || $item->paid_before_tracking
+        );
+
+        $allPaidOrPreTracking = $allInstallments->every(
             fn (PlannedItem $item) => $item->status === PlannedStatus::Paid || $item->paid_before_tracking
         );
 
-        if ($allPaid && $loan->status !== LoanStatus::PaidOff) {
+        if ($allPaidOrPreTracking && $loan->status !== LoanStatus::PaidOff) {
+            $tz = $loan->household->timezone ?: 'Asia/Jakarta';
             $loan->status = LoanStatus::PaidOff;
-            $loan->paid_off_at = CarbonImmutable::now();
+            $loan->paid_off_at = CarbonImmutable::now($tz);
             $loan->save();
 
-            LoanPaidOff::dispatch($loan->id);
-        } elseif (! $allPaid && $loan->status === LoanStatus::PaidOff) {
-            // Revert back to active if an installment was undone/reduced
+            $paidOffLoanId = $loan->id;
+            DB::afterCommit(static fn () => LoanPaidOff::dispatch($paidOffLoanId));
+        } elseif (! $allSettled && $loan->status === LoanStatus::PaidOff) {
+            // Revert back to active only if an installment actually reverted to unpaid (not cancelled by accelerated settlement)
             $loan->status = LoanStatus::Active;
             $loan->paid_off_at = null;
             $loan->save();

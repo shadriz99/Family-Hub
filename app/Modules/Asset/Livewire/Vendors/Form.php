@@ -9,11 +9,13 @@ use App\Modules\Asset\Models\Vendor;
 use App\Modules\Asset\Services\WhatsAppLinkGenerator;
 use Illuminate\Contracts\View\View;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 #[Layout('layouts.app')]
 final class Form extends Component
 {
+    #[Locked]
     public ?string $vendorId = null;
 
     public string $name = '';
@@ -54,6 +56,8 @@ final class Form extends Component
 
         $this->validate([
             'name' => 'required|string|max:100',
+            'services' => 'nullable|array',
+            'services.*' => 'string|max:50',
             'phone' => 'nullable|string|max:25',
             'whatsapp' => 'nullable|string|max:25',
             'address' => 'nullable|string|max:255',

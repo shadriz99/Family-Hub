@@ -10,11 +10,14 @@ use App\Modules\Asset\Enums\AssetStatus;
 use App\Modules\Asset\Enums\MeterUnit;
 use App\Modules\Asset\Enums\PlanStatus;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Spatie\MediaLibrary\HasMedia;
+use Spatie\MediaLibrary\InteractsWithMedia;
 
 /**
  * @property string $id
@@ -43,11 +46,16 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * @property CarbonImmutable|null $deleted_at
  * @property-read AssetCategory|null $category
  * @property-read Location|null $location
+ * @property-read Collection<int, MaintenancePlan> $maintenancePlans
+ * @property-read Collection<int, AssetDocument> $documents
+ * @property-read Collection<int, ServiceRecord> $serviceRecords
+ * @property-read Collection<int, Issue> $issues
  */
-final class Asset extends Model
+final class Asset extends Model implements HasMedia
 {
     use BelongsToHousehold;
     use HasUlids;
+    use InteractsWithMedia;
     use SoftDeletes;
 
     protected $table = 'ast_assets';
@@ -96,6 +104,13 @@ final class Asset extends Model
             'updated_at' => 'immutable_datetime',
             'deleted_at' => 'immutable_datetime',
         ];
+    }
+
+    public function registerMediaCollections(): void
+    {
+        $this->addMediaCollection('attachments')
+            ->useDisk('asset_media')
+            ->acceptsMimeTypes(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
     }
 
     /**
@@ -163,11 +178,15 @@ final class Asset extends Model
     }
 
     /**
-     * Helper to get most urgent plan status.
+     * Helper to get most urgent plan status using eager-loaded plans when available.
      */
-    public function urgentMaintenanceStatus(): ?PlanStatus
+    public function urgentMaintenanceStatus(?string $timezone = null): ?PlanStatus
     {
-        $activePlans = $this->maintenancePlans()->where('is_active', true)->get();
+        $plans = $this->relationLoaded('maintenancePlans')
+            ? $this->maintenancePlans
+            : $this->maintenancePlans()->where('is_active', true)->get();
+
+        $activePlans = $plans->filter(static fn (MaintenancePlan $plan): bool => $plan->is_active);
         if ($activePlans->isEmpty()) {
             return null;
         }
@@ -183,7 +202,7 @@ final class Asset extends Model
         $minRank = 4;
 
         foreach ($activePlans as $plan) {
-            $status = $plan->computedStatus();
+            $status = $plan->computedStatus(currentMeter: $this->current_meter, timezone: $timezone);
             $rank = $order[$status->value];
             if ($rank < $minRank) {
                 $minRank = $rank;

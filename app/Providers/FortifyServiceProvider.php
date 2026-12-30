@@ -33,7 +33,7 @@ class FortifyServiceProvider extends ServiceProvider
         Fortify::resetPasswordView(fn (Request $request) => view('auth.reset-password', ['request' => $request]));
         Fortify::resetUserPasswordsUsing(ResetUserPassword::class);
 
-        $this->app->singleton(FailedPasswordResetLinkRequestResponse::class, GenericPasswordResetLinkResponse::class);
+        $this->app->bind(FailedPasswordResetLinkRequestResponse::class, GenericPasswordResetLinkResponse::class);
 
         Fortify::authenticateThrough(function (Request $request): array {
             return array_filter([
@@ -56,10 +56,6 @@ class FortifyServiceProvider extends ServiceProvider
 
             /** @var User|null $user */
             $user = User::where('email', $normalizedEmail)->first();
-
-            if ($user === null && in_array($normalizedEmail, ['admin@localhost', 'admin@familyhub.local'], true)) {
-                $user = User::where('is_system_admin', true)->first();
-            }
 
             if ($user !== null && Hash::check($password, $user->password)) {
                 if ($user->isDisabled()) {

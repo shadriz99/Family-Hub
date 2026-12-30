@@ -36,8 +36,8 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * @property CarbonImmutable|null $updated_at
  * @property CarbonImmutable|null $deleted_at
  * @property-read Household $household
- * @property-read Category $category
- * @property-read Account $account
+ * @property-read Category|null $category
+ * @property-read Account|null $account
  * @property-read User|null $creator
  */
 class RecurringBill extends Model

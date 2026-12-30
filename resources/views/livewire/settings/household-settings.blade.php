@@ -77,6 +77,61 @@
                 </div>
             </div>
 
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                    <label for="telegram_digest_target" class="block text-xs font-semibold text-current/80">
+                        {{ __('Tujuan Ringkasan Pagi Telegram') }}
+                    </label>
+                    <select id="telegram_digest_target"
+                        wire:model="telegram_digest_target"
+                        @disabled(! $isOwner)
+                        class="mt-1 w-full rounded-2xl border border-current/15 bg-[#fffefa]/80 px-3 py-2 text-sm text-current disabled:opacity-60 disabled:cursor-not-allowed dark:bg-[#151f1b]">
+                        <option value="dm">{{ __('DM Pribadi Masing-masing Anggota') }}</option>
+                        <option value="group">{{ __('Grup Telegram Keluarga') }}</option>
+                        <option value="both">{{ __('Keduanya (DM Pribadi + Grup Keluarga)') }}</option>
+                    </select>
+                    @error('telegram_digest_target') <span class="text-xs text-red-500">{{ $message }}</span> @enderror
+                </div>
+
+                <div>
+                    <label for="group_digest_time" class="block text-xs font-semibold text-current/80">
+                        {{ __('Jam Ringkasan Grup Telegram') }}
+                    </label>
+                    <input type="time"
+                        id="group_digest_time"
+                        wire:model="group_digest_time"
+                        @disabled(! $isOwner)
+                        class="mt-1 w-full rounded-2xl border border-current/15 bg-[#fffefa]/80 px-3 py-2 text-sm text-current disabled:opacity-60 disabled:cursor-not-allowed dark:bg-[#151f1b]" />
+                    <p class="mt-1 text-[11px] text-[#637067] dark:text-[#b2beb2]">
+                        {{ __('Terpisah dari jam hening pribadi anggota.') }}
+                    </p>
+                    @error('group_digest_time') <span class="text-xs text-red-500">{{ $message }}</span> @enderror
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 gap-4">
+                <div class="flex flex-col justify-end">
+                    <div class="text-xs font-semibold text-current/80">{{ __('Grup Telegram Keluarga') }}</div>
+                    @if ($household?->telegram_group_chat_id)
+                        <div class="mt-1 flex items-center justify-between gap-2 rounded-2xl border border-emerald-500/20 bg-emerald-500/5 px-3 py-2 text-xs">
+                            <span class="truncate font-medium text-current">{{ $household->telegram_group_title ?: __('Grup Terhubung') }}</span>
+                            @if ($isOwner)
+                                <button type="button"
+                                    wire:click="disconnectTelegramGroup"
+                                    wire:confirm="{{ __('Putuskan tautan grup Telegram keluarga ini?') }}"
+                                    class="shrink-0 font-semibold text-red-600 hover:underline dark:text-red-400">
+                                    {{ __('Putuskan') }}
+                                </button>
+                            @endif
+                        </div>
+                    @else
+                        <div class="mt-1 rounded-2xl border border-current/10 px-3 py-2 text-xs text-[#637067] dark:text-[#b2beb2]">
+                            {{ __('Belum terhubung — tambahkan bot ke grup lalu kirim /linkgrup') }}
+                        </div>
+                    @endif
+                </div>
+            </div>
+
             @if ($isOwner)
                 <div class="flex justify-end pt-2">
                     <button type="submit"
@@ -215,4 +270,46 @@
             <span>{{ __('Unduh Data (.ZIP)') }}</span>
         </button>
     </x-card>
+
+    {{-- Zona Berbahaya: Hapus Ruang Keluarga (Owner Only) --}}
+    @if ($isOwner && $household)
+        <x-card :title="__('Zona Berbahaya — Hapus Ruang Keluarga')">
+            <p class="mb-4 text-xs leading-relaxed text-[#637067] dark:text-[#b2beb2]">
+                {{ __('Menghapus ruang keluarga akan menonaktifkan akses semua anggota dan menjadwalkan penghapusan permanen dalam 30 hari (dapat dipulihkan oleh Admin Sistem sebelum 30 hari). Disarankan mengunduh backup ZIP terlebih dahulu.') }}
+            </p>
+
+            <form wire:submit="softDeleteHousehold" class="space-y-3">
+                <div>
+                    <label for="delete_confirm_name" class="block text-xs font-semibold text-current/80">
+                        {{ __('Ketik nama ruang keluarga untuk konfirmasi:') }} <span class="font-bold text-red-600 dark:text-red-400">{{ $household->name }}</span>
+                    </label>
+                    <input type="text"
+                        id="delete_confirm_name"
+                        wire:model="delete_confirm_name"
+                        placeholder="{{ $household->name }}"
+                        class="mt-1 w-full rounded-2xl border border-red-500/30 bg-[#fffefa]/80 px-3 py-2 text-sm text-current dark:bg-[#151f1b]" />
+                    @error('delete_confirm_name') <span class="text-xs text-red-500">{{ $message }}</span> @enderror
+                </div>
+
+                <div>
+                    <label for="delete_confirm_password" class="block text-xs font-semibold text-current/80">
+                        {{ __('Kata Sandi Anda') }}
+                    </label>
+                    <input type="password"
+                        id="delete_confirm_password"
+                        wire:model="delete_confirm_password"
+                        class="mt-1 w-full rounded-2xl border border-red-500/30 bg-[#fffefa]/80 px-3 py-2 text-sm text-current dark:bg-[#151f1b]" />
+                    @error('delete_confirm_password') <span class="text-xs text-red-500">{{ $message }}</span> @enderror
+                </div>
+
+                <div class="flex justify-end pt-1">
+                    <button type="submit"
+                        wire:confirm="{{ __('Yakin ingin menghapus ruang keluarga ini? Anda akan langsung keluar dari aplikasi.') }}"
+                        class="inline-flex items-center justify-center rounded-2xl bg-red-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-red-700">
+                        {{ __('Hapus Ruang Keluarga') }}
+                    </button>
+                </div>
+            </form>
+        </x-card>
+    @endif
 </div>

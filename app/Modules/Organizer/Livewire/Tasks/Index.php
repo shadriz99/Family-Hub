@@ -16,9 +16,12 @@ use App\Modules\Organizer\Enums\TaskPriority;
 use App\Modules\Organizer\Enums\TaskStatus;
 use App\Modules\Organizer\Models\Task;
 use App\Modules\Organizer\Models\TaskItem;
+use App\Modules\Organizer\Services\OrganizerReminderSyncService;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Validation\Rule;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 
@@ -36,11 +39,13 @@ final class Index extends Component
     public string $quickChipAssignee = 'me';
 
     // Undo toast state
+    #[Locked]
     public ?string $lastCompletedTaskId = null;
     public ?string $undoMessage = null;
 
     // Expense bottom sheet on complete
     public bool $showExpenseModal = false;
+    #[Locked]
     public ?string $completingTaskId = null;
     public ?string $expenseAccountId = null;
     public ?string $expenseCategoryId = null;
@@ -60,8 +65,11 @@ final class Index extends Component
     {
         /** @var User $user */
         $user = auth()->user();
+        $household = app(HouseholdContext::class)->current();
         /** @var Task $task */
-        $task = Task::query()->findOrFail($taskId);
+        $task = Task::query()
+            ->where('household_id', $household->id)
+            ->findOrFail($taskId);
 
         if ($task->status === TaskStatus::Done) {
             // Reopen task
@@ -96,16 +104,48 @@ final class Index extends Component
 
         /** @var User $user */
         $user = auth()->user();
+        $household = app(HouseholdContext::class)->current();
+
+        $this->expenseAccountId = $this->expenseAccountId !== '' ? $this->expenseAccountId : null;
+        $this->expenseCategoryId = $this->expenseCategoryId !== '' ? $this->expenseCategoryId : null;
+
+        $rules = [
+            'expenseAmount' => ['required', 'integer', 'min:0'],
+        ];
+
+        if (config('modules.finance', false)) {
+            $rules['expenseAccountId'] = [
+                'nullable',
+                'string',
+                Rule::exists('fin_accounts', 'id')
+                    ->where('household_id', $household->id)
+                    ->whereNull('deleted_at'),
+            ];
+            $rules['expenseCategoryId'] = [
+                'nullable',
+                'string',
+                Rule::exists('fin_categories', 'id')
+                    ->where('household_id', $household->id)
+                    ->whereNull('deleted_at'),
+            ];
+        }
+
+        $this->validate($rules);
+
         /** @var Task $task */
-        $task = Task::query()->findOrFail($this->completingTaskId);
+        $task = Task::query()
+            ->where('household_id', $household->id)
+            ->findOrFail($this->completingTaskId);
+
+        $tz = $household->timezone ?: 'Asia/Jakarta';
 
         $expenseData = null;
-        if ($this->expenseAccountId && $this->expenseCategoryId && $this->expenseAmount > 0) {
+        if (config('modules.finance', false) && $this->expenseAccountId !== null && $this->expenseCategoryId !== null && $this->expenseAmount > 0) {
             $expenseData = new ExpenseData(
                 accountId: $this->expenseAccountId,
                 categoryId: $this->expenseCategoryId,
                 amount: $this->expenseAmount,
-                occurredOn: CarbonImmutable::now(),
+                occurredOn: CarbonImmutable::now($tz),
                 note: "Pengeluaran tugas: {$task->title}",
                 sourceType: 'org_task',
                 sourceId: $task->id,
@@ -128,8 +168,11 @@ final class Index extends Component
 
         /** @var User $user */
         $user = auth()->user();
+        $household = app(HouseholdContext::class)->current();
         /** @var Task $task */
-        $task = Task::query()->findOrFail($this->completingTaskId);
+        $task = Task::query()
+            ->where('household_id', $household->id)
+            ->findOrFail($this->completingTaskId);
 
         app(CompleteTask::class)->handle($task, $user);
 
@@ -145,7 +188,10 @@ final class Index extends Component
             return;
         }
 
-        $task = Task::query()->find($this->lastCompletedTaskId);
+        $household = app(HouseholdContext::class)->current();
+        $task = Task::query()
+            ->where('household_id', $household->id)
+            ->find($this->lastCompletedTaskId);
         if ($task !== null) {
             app(UndoCompleteTask::class)->handle($task);
         }
@@ -156,9 +202,33 @@ final class Index extends Component
 
     public function toggleItem(string $itemId): void
     {
-        $item = TaskItem::query()->findOrFail($itemId);
+        $household = app(HouseholdContext::class)->current();
+
+        /** @var TaskItem $item */
+        $item = TaskItem::query()
+            ->whereHas('task', fn (Builder $q) => $q->where('household_id', $household->id))
+            ->findOrFail($itemId);
+
         $item->is_done = ! $item->is_done;
         $item->save();
+    }
+
+    public function deleteTask(string $taskId): void
+    {
+        $household = app(HouseholdContext::class)->current();
+
+        /** @var Task $task */
+        $task = Task::query()
+            ->where('household_id', $household->id)
+            ->findOrFail($taskId);
+
+        app(OrganizerReminderSyncService::class)->cancelTaskReminders($task, $household);
+        $task->delete();
+
+        if ($this->lastCompletedTaskId === $task->id) {
+            $this->lastCompletedTaskId = null;
+            $this->undoMessage = null;
+        }
     }
 
     public function quickAdd(): void
@@ -171,10 +241,13 @@ final class Index extends Component
         $user = auth()->user();
         $household = app(HouseholdContext::class)->current();
 
+        $tz = $household->timezone ?: 'Asia/Jakarta';
+        $now = CarbonImmutable::now($tz);
+
         $dueDate = match ($this->quickChipDate) {
-            'today' => CarbonImmutable::now()->toDateString(),
-            'tomorrow' => CarbonImmutable::now()->addDay()->toDateString(),
-            'weekend' => CarbonImmutable::now()->next(CarbonImmutable::SATURDAY)->toDateString(),
+            'today' => $now->toDateString(),
+            'tomorrow' => $now->addDay()->toDateString(),
+            'weekend' => $now->next(CarbonImmutable::SATURDAY)->toDateString(),
             default => null,
         };
 
@@ -204,7 +277,9 @@ final class Index extends Component
         /** @var User $user */
         $user = auth()->user();
         $household = app(HouseholdContext::class)->current();
-        $todayStr = CarbonImmutable::now()->toDateString();
+        $tz = $household->timezone ?: 'Asia/Jakarta';
+        $now = CarbonImmutable::now($tz);
+        $todayStr = $now->toDateString();
 
         $query = Task::query()
             ->with(['items', 'assignee', 'completedByUser'])
@@ -236,7 +311,7 @@ final class Index extends Component
                 ->whereNull('due_date')
                 ->orderBy('created_at', 'desc'),
             'completed' => $query->where('status', TaskStatus::Done)
-                ->where('completed_at', '>=', CarbonImmutable::now()->subDays(30))
+                ->where('completed_at', '>=', $now->subDays(30)->utc())
                 ->orderBy('completed_at', 'desc'),
             default => null,
         };

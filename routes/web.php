@@ -29,6 +29,42 @@ Route::post('/two-factor-challenge/resend', [App\Http\Controllers\Auth\TwoFactor
 Route::post('/telegram/webhook', [App\Modules\Finance\Http\Controllers\TelegramWebhookController::class, 'handle'])
     ->name('telegram.webhook');
 
+Route::post('/push-subscriptions', [App\Http\Controllers\PushSubscriptionController::class, 'store'])
+    ->middleware(['auth', 'onboarded'])
+    ->name('push-subscriptions.store');
+
+Route::delete('/push-subscriptions', [App\Http\Controllers\PushSubscriptionController::class, 'destroy'])
+    ->middleware(['auth', 'onboarded'])
+    ->name('push-subscriptions.destroy');
+
+Route::post('/pwa/share-receipt', [App\Modules\Finance\Http\Controllers\PwaShareReceiptController::class, 'handle'])
+    ->middleware(['auth', 'onboarded'])
+    ->name('pwa.share-receipt');
+
+Route::get('/.well-known/assetlinks.json', function () {
+    $packageName = (string) config('services.android_twa.package_name', 'id.web.digitizer.familyhub');
+    /** @var list<string> $fingerprints */
+    $fingerprints = config('services.android_twa.sha256_fingerprints', []);
+
+    $payload = $fingerprints === [] ? [] : [[
+        'relation' => ['delegate_permission/common.handle_all_urls'],
+        'target' => [
+            'namespace' => 'android_app',
+            'package_name' => $packageName,
+            'sha256_cert_fingerprints' => $fingerprints,
+        ],
+    ]];
+
+    return response()
+        ->json($payload, 200, [], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT)
+        ->header('Cache-Control', 'public, max-age=300');
+})->name('well-known.assetlinks');
+
+Route::get('/calendar/feed/{token}.ics', \App\Modules\Organizer\Http\Controllers\CalendarFeedController::class)
+    ->where('token', '[A-Za-z0-9]{32,64}')
+    ->middleware('throttle:60,1')
+    ->name('calendar.feed');
+
 Route::get('/', function () {
     if (auth()->check()) {
         $user = auth()->user();
@@ -44,13 +80,14 @@ Route::get('/', function () {
         }
 
         $manager = app(\App\Core\Dashboard\DashboardManager::class);
+        $calendar = $manager->calendarBuckets($household);
 
         return view('dashboard', [
             'household' => $household,
             'greeting' => $user !== null ? $manager->greeting($user->name, null, $household->timezone) : __('Selamat datang'),
             'alerts' => $manager->alerts($household),
-            'todayAndTomorrow' => $manager->todayAndTomorrow($household),
-            'upcomingWeek' => $manager->upcomingWeek($household),
+            'todayAndTomorrow' => $calendar['todayAndTomorrow'],
+            'upcomingWeek' => $calendar['upcomingWeek'],
             'widgets' => $manager->widgets($household),
         ]);
     }

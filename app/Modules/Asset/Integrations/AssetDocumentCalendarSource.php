@@ -33,6 +33,7 @@ final class AssetDocumentCalendarSource implements CalendarSource
 
         return app(HouseholdContext::class)->runInContext($h, function () use ($h, $from, $to): iterable {
             try {
+                $tz = $h->timezone ?: 'Asia/Jakarta';
                 $docs = AssetDocument::query()
                     ->where('household_id', $h->id)
                     ->where('status', DocumentStatus::Active)
@@ -55,7 +56,7 @@ final class AssetDocumentCalendarSource implements CalendarSource
                         allDay: true,
                         color: '#9333EA',
                         url: url("/assets/documents/{$doc->id}"),
-                        status: $doc->isExpired() ? 'expired' : 'active',
+                        status: $doc->isExpired($tz) ? 'expired' : 'active',
                         description: $doc->notes,
                     );
                 }

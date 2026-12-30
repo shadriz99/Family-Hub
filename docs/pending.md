@@ -10,13 +10,14 @@
 4. Keputusan reviewer dicatat di logbook (`LOG-NNN`), lalu item di sini ditutup atau diubah menjadi pekerjaan tertunda di bagian B.
 5. Jangan menandai item selesai hanya karena kode sudah ada; sertakan bukti verifikasi atau keputusan eksplisit.
 
-**Status:** diperbarui terakhir pada LOG-076 (Grilling Round 1: persetujuan Gelombang 1 rencana peningkatan v1.1+, penutupan P-22, ADR-012 untuk 2FA Email OTP, ADR-013 Bot Telegram, dan inisialisasi GLOSSARY.md).
+**Status:** diperbarui terakhir pada LOG-082 (2026-12-07: tuning produksi Odroid-C2 & transisi runtime FrankenPHP + Laravel Octane; penambahan P-23).
 
 ## A. Butuh keputusan reviewer
 
 | ID | Topik | Keputusan yang dibutuhkan | Dampak bila ditunda |
 |---|---|---|---|
 | P-09 | Bukti CI untuk commit setelah `731fb45` | Menunggu laporan reviewer; repo privat tanpa GitHub CLI/API terautentikasi. Commit fondasi hingga Phase 4 sudah di-push dan workflow berjalan otomatis, tetapi hasilnya belum bisa dibaca langsung dari mesin ini | Laporkan hasil SQLite/MariaDB per commit, lalu tutup item bila hijau; jangan sebut commit mana pun lulus CI sebelum ada laporan |
+| P-23 | ADR runtime FrankenPHP + Octane & 2 test PHP sensitif tanggal (`LOG-082`) | Reviewer mengonfirmasi penerimaan transisi runtime produksi Nginx/PHP-FPM → FrankenPHP `v1.14.1` (PHP 8.6.0) + Laravel Octane `v2.26.0` (ADR baru atau amandemen ADR-011) serta perbaikan 2 test pra-ada yang gagal pada `2026-12-07` (`HouseholdBootstrapTest:37` dan `SchedulerAndDailyDigestTest:142`) | Dokumentasi arsitektur tetap memiliki catatan transisi runtime sementara di Masterplan/Runbook dan 2 test tanggal tersebut tetap gagal di suite penuh |
 
 ## B. Pekerjaan tertunda (tidak menahan batch saat ini)
 

@@ -5,8 +5,14 @@ declare(strict_types=1);
 namespace App\Modules\Finance\Http\Controllers;
 
 use App\Core\Support\HouseholdContext;
+use App\Core\Support\Money;
+use App\Core\Support\PeriodResolver;
+use App\Modules\Finance\Enums\TransactionType;
 use App\Modules\Finance\Models\Transaction;
+use App\Modules\Finance\Models\TransactionSplit;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
+use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 final class ExportTransactionsCsvController
@@ -14,37 +20,93 @@ final class ExportTransactionsCsvController
     public function __invoke(Request $request, HouseholdContext $context): StreamedResponse
     {
         $household = $context->current();
+        $tz = $household->timezone ?: 'Asia/Jakarta';
 
         $query = Transaction::query()
             ->where('household_id', $household->id)
-            ->with(['account', 'toAccount', 'category', 'creator'])
+            ->with([
+                'account' => static fn ($q) => $q->withTrashed(),
+                'toAccount' => static fn ($q) => $q->withTrashed(),
+                'category' => static fn ($q) => $q->withTrashed(),
+                'splits.category' => static fn ($q) => $q->withTrashed(),
+                'creator',
+            ])
             ->orderByDesc('occurred_on')
             ->orderByDesc('created_at');
 
-        if ($request->filled('type')) {
-            $query->where('type', $request->string('type')->value());
+        // Period filter (matches Transactions/Index ?period=YYYY-MM-DD)
+        if ($request->filled('period')) {
+            try {
+                $period = PeriodResolver::for($household)->fromKey($request->string('period')->value());
+                $query->whereBetween('occurred_on', [
+                    $period->start->toDateString(),
+                    $period->end->toDateString(),
+                ]);
+            } catch (InvalidArgumentException) {
+                // Ignore invalid period key
+            }
         }
 
-        if ($request->filled('account_id')) {
-            $accId = $request->string('account_id')->value();
-            $query->where(function ($q) use ($accId) {
+        // Type filter (supports 'expense', 'income', 'transfer'; ignores 'all')
+        if ($request->filled('type')) {
+            $rawType = $request->string('type')->value();
+            if ($rawType !== 'all') {
+                $typeEnum = TransactionType::tryFrom($rawType);
+                if ($typeEnum !== null) {
+                    $query->where('type', $typeEnum);
+                }
+            }
+        }
+
+        // Account filter (supports both ?account= from Transactions/Index and ?account_id=)
+        $accId = $request->string('account')->value() ?: $request->string('account_id')->value();
+        if ($accId !== '') {
+            $query->where(static function ($q) use ($accId): void {
                 $q->where('account_id', $accId)->orWhere('to_account_id', $accId);
             });
         }
 
-        if ($request->filled('category_id')) {
-            $query->where('category_id', $request->string('category_id')->value());
+        // Category filter (supports both ?category= from Transactions/Index and ?category_id=, including splits)
+        $catId = $request->string('category')->value() ?: $request->string('category_id')->value();
+        if ($catId !== '') {
+            $query->where(static function ($q) use ($catId): void {
+                $q->where('category_id', $catId)
+                    ->orWhereHas('splits', static fn ($sq) => $sq->where('category_id', $catId));
+            });
         }
 
+        // Creator filter (supports both ?by= from Transactions/Index and ?created_by=)
+        $byId = $request->string('by')->value() ?: $request->string('created_by')->value();
+        if ($byId !== '') {
+            $query->where('created_by', $byId);
+        }
+
+        // Search filter (matches Transactions/Index ?search=)
+        $search = trim($request->string('search')->value());
+        if ($search !== '') {
+            $term = '%' . $search . '%';
+            $query->where(static function ($q) use ($term): void {
+                $q->where('note', 'like', $term)
+                    ->orWhere('payee', 'like', $term);
+            });
+        }
+
+        // Explicit date range filters (?from=YYYY-MM-DD&to=YYYY-MM-DD)
         if ($request->filled('from')) {
-            $query->where('occurred_on', '>=', $request->string('from')->value());
+            $fromDate = $this->parseDateOrNull($request->string('from')->value(), $tz);
+            if ($fromDate !== null) {
+                $query->where('occurred_on', '>=', $fromDate->toDateString());
+            }
         }
 
         if ($request->filled('to')) {
-            $query->where('occurred_on', '<=', $request->string('to')->value());
+            $toDate = $this->parseDateOrNull($request->string('to')->value(), $tz);
+            if ($toDate !== null) {
+                $query->where('occurred_on', '<=', $toDate->toDateString());
+            }
         }
 
-        $filename = 'transaksi-' . now()->format('Ymd-His') . '.csv';
+        $filename = 'transaksi-' . CarbonImmutable::now($tz)->format('Ymd-His') . '.csv';
 
         return response()->streamDownload(function () use ($query, $context, $household): void {
             $context->runInContext($household, function () use ($query): void {
@@ -72,17 +134,26 @@ final class ExportTransactionsCsvController
 
                 $query->chunk(500, function ($transactions) use ($handle): void {
                     foreach ($transactions as $tx) {
+                        if ($tx->splits->isNotEmpty()) {
+                            $categoryCell = 'Split: ' . $tx->splits
+                                ->map(static fn (TransactionSplit $s): string => ($s->category->name ?? '-') . ' (' . Money::format($s->amount) . ')')
+                                ->implode('; ');
+                            $categoryCell = $this->escapeCsvCell($categoryCell);
+                        } else {
+                            $categoryCell = $tx->category !== null ? $this->escapeCsvCell($tx->category->name) : '-';
+                        }
+
                         fputcsv($handle, [
                             $tx->occurred_on->toDateString(),
-                            $tx->type->label(),
-                            $tx->account->name,
-                            $tx->toAccount !== null ? $tx->toAccount->name : '-',
-                            $tx->category !== null ? $tx->category->name : '-',
-                            $tx->allocation?->label() ?? '-',
-                            $tx->payee ?? '-',
-                            $tx->note ?? '-',
+                            $this->escapeCsvCell($tx->type->label()),
+                            $tx->account !== null ? $this->escapeCsvCell($tx->account->name) : '-',
+                            $tx->toAccount !== null ? $this->escapeCsvCell($tx->toAccount->name) : '-',
+                            $categoryCell,
+                            $tx->allocation !== null ? $this->escapeCsvCell($tx->allocation->label()) : '-',
+                            $tx->payee !== null && $tx->payee !== '' ? $this->escapeCsvCell($tx->payee) : '-',
+                            $tx->note !== null && $tx->note !== '' ? $this->escapeCsvCell($tx->note) : '-',
                             $tx->amount,
-                            $tx->creator !== null ? $tx->creator->name : '-',
+                            $tx->creator !== null ? $this->escapeCsvCell($tx->creator->name) : '-',
                         ]);
                     }
                 });
@@ -93,5 +164,30 @@ final class ExportTransactionsCsvController
             'Content-Type' => 'text/csv; charset=UTF-8',
             'Content-Disposition' => "attachment; filename=\"{$filename}\"",
         ]);
+    }
+
+    /**
+     * Neutralizes spreadsheet formula injection (CWE-1236).
+     */
+    private function escapeCsvCell(string $value): string
+    {
+        if ($value !== '' && in_array($value[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+            return "'" . $value;
+        }
+
+        return $value;
+    }
+
+    private function parseDateOrNull(string $raw, string $tz): ?CarbonImmutable
+    {
+        if (! preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', trim($raw), $m)) {
+            return null;
+        }
+
+        if (! checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+            return null;
+        }
+
+        return CarbonImmutable::createFromFormat('!Y-m-d', trim($raw), $tz);
     }
 }

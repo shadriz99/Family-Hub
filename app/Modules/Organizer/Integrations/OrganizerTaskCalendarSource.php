@@ -33,11 +33,15 @@ final class OrganizerTaskCalendarSource implements CalendarSource
 
         return app(HouseholdContext::class)->runInContext($h, function () use ($h, $from, $to): iterable {
             try {
+                $tz = $h->timezone ?: 'Asia/Jakarta';
+                $fromLocal = $from->setTimezone($tz);
+                $toLocal = $to->setTimezone($tz);
+
                 // BR-ORG-005: Tasks without due_date do not appear on calendar
                 $tasks = Task::query()
                     ->where('household_id', $h->id)
                     ->whereNotNull('due_date')
-                    ->whereBetween('due_date', [$from->toDateString(), $to->toDateString()])
+                    ->whereBetween('due_date', [$fromLocal->toDateString(), $toLocal->toDateString()])
                     ->get();
 
                 $items = [];
@@ -47,7 +51,7 @@ final class OrganizerTaskCalendarSource implements CalendarSource
                         continue;
                     }
 
-                    $dueDate = $task->due_date;
+                    $dueDate = CarbonImmutable::parse($task->due_date->toDateString(), $tz);
                     $start = $task->due_time
                         ? $dueDate->setTimeFromTimeString($task->due_time)
                         : $dueDate->startOfDay();

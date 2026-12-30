@@ -49,21 +49,22 @@ final class Index extends Component
     public array $reconcilePreview = [];
     public bool $reconcilePreviewReady = false;
 
-    public function mount(): void
+    public function mount(HouseholdContext $context): void
     {
-        $this->opening_date = now()->toDateString();
-        $this->adjustDate = now()->toDateString();
-        $this->reconcileDate = now()->toDateString();
+        $today = CarbonImmutable::now($context->current()->timezone ?: 'Asia/Jakarta')->toDateString();
+        $this->opening_date = $today;
+        $this->adjustDate = $today;
+        $this->reconcileDate = $today;
     }
 
-    public function openCreate(): void
+    public function openCreate(HouseholdContext $context): void
     {
         $this->resetValidation();
         $this->editingAccountId = null;
         $this->name = '';
         $this->type = 'bank';
         $this->opening_balance = '0';
-        $this->opening_date = now()->toDateString();
+        $this->opening_date = CarbonImmutable::now($context->current()->timezone ?: 'Asia/Jakarta')->toDateString();
         $this->credit_limit = null;
         $this->color = '#10b981';
         $this->icon = 'wallet';
@@ -167,7 +168,7 @@ final class Index extends Component
 
         $this->adjustAccountId = $account->id;
         $this->adjustTargetBalance = (string) $balanceService->getBalance($account);
-        $this->adjustDate = now()->toDateString();
+        $this->adjustDate = CarbonImmutable::now($household->timezone ?: 'Asia/Jakarta')->toDateString();
         $this->adjustNote = '';
         $this->showAdjustModal = true;
     }
@@ -200,14 +201,27 @@ final class Index extends Component
             ->whereNull('archived_at')
             ->get();
 
-        $this->reconcileDate = now()->toDateString();
+        $this->reconcileDate = CarbonImmutable::now($household->timezone ?: 'Asia/Jakarta')->toDateString();
+        $asOfDate = CarbonImmutable::parse($this->reconcileDate, $household->timezone ?: 'Asia/Jakarta');
         $this->reconcileBalances = [];
         foreach ($accounts as $acc) {
-            $this->reconcileBalances[$acc->id] = (string) $balanceService->getBalance($acc);
+            $this->reconcileBalances[$acc->id] = (string) $balanceService->getBalanceAsOf($acc, $asOfDate);
         }
 
         $this->reconcilePreviewReady = false;
         $this->showReconcileModal = true;
+    }
+
+    public function updatedReconcileDate(): void
+    {
+        $this->reconcilePreviewReady = false;
+        $this->reconcilePreview = [];
+    }
+
+    public function updatedReconcileBalances(): void
+    {
+        $this->reconcilePreviewReady = false;
+        $this->reconcilePreview = [];
     }
 
     public function generateReconcilePreview(ReconcileAccounts $reconciler, HouseholdContext $context): void
@@ -244,30 +258,60 @@ final class Index extends Component
     public function render(HouseholdContext $context, AccountBalanceService $balanceService): View
     {
         $household = $context->current();
+        $balanceMap = $balanceService->getBalancesForHousehold($household, includeArchived: true);
 
-        $activeAccounts = Account::query()
+        $allAccounts = Account::query()
             ->where('household_id', $household->id)
-            ->whereNull('archived_at')
             ->orderBy('sort_order')
-            ->get()
-            ->map(fn (Account $acc) => [
+            ->get();
+
+        $activeAccounts = $allAccounts
+            ->filter(static fn (Account $acc): bool => $acc->archived_at === null)
+            ->values()
+            ->map(static fn (Account $acc): array => [
                 'account' => $acc,
-                'balance' => $balanceService->getBalance($acc),
+                'balance' => $balanceMap[$acc->id] ?? $acc->opening_balance,
             ]);
 
-        $archivedAccounts = Account::query()
-            ->where('household_id', $household->id)
-            ->whereNotNull('archived_at')
-            ->orderBy('sort_order')
-            ->get()
-            ->map(fn (Account $acc) => [
+        $archivedAccounts = $allAccounts
+            ->filter(static fn (Account $acc): bool => $acc->archived_at !== null)
+            ->values()
+            ->map(static fn (Account $acc): array => [
                 'account' => $acc,
-                'balance' => $balanceService->getBalance($acc),
+                'balance' => $balanceMap[$acc->id] ?? $acc->opening_balance,
             ]);
+
+        /** @var array<string, array{calculated: int, diff: int|null}> $reconcileLive */
+        $reconcileLive = [];
+        if ($this->showReconcileModal && $this->reconcileDate !== '') {
+            try {
+                $asOfDate = CarbonImmutable::parse($this->reconcileDate, $household->timezone ?: 'Asia/Jakarta');
+                foreach ($activeAccounts as $item) {
+                    $acc = $item['account'];
+                    $calcAsOf = $balanceService->getBalanceAsOf($acc, $asOfDate);
+                    $diff = null;
+                    $rawInput = $this->reconcileBalances[$acc->id] ?? null;
+                    if ($rawInput !== null && trim($rawInput) !== '') {
+                        try {
+                            $diff = Money::parse($rawInput) - $calcAsOf;
+                        } catch (\Throwable) {
+                            $diff = null;
+                        }
+                    }
+                    $reconcileLive[$acc->id] = [
+                        'calculated' => $calcAsOf,
+                        'diff' => $diff,
+                    ];
+                }
+            } catch (\Throwable) {
+                // ignore invalid partial date input while typing
+            }
+        }
 
         return view('finance::accounts.index', [
             'activeAccounts' => $activeAccounts,
             'archivedAccounts' => $archivedAccounts,
+            'reconcileLive' => $reconcileLive,
         ])->layout('layouts.app', ['title' => 'Kelola Akun & Dompet']);
     }
 }

@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Core\Notifications;
 
+use App\Core\Notifications\Channels\TelegramChannel;
 use App\Models\User;
+use App\Modules\Finance\Models\TelegramLink;
 use Illuminate\Bus\Queueable;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
@@ -28,6 +30,10 @@ final class TestNotification extends Notification
 
         if ($notifiable->notify_email) {
             $channels[] = 'mail';
+        }
+
+        if ($notifiable->notify_telegram && TelegramLink::query()->where('user_id', $notifiable->id)->whereNotNull('telegram_chat_id')->exists()) {
+            $channels[] = TelegramChannel::class;
         }
 
         return $channels;
@@ -62,5 +68,10 @@ final class TestNotification extends Notification
             ->greeting(__('Halo, :name', ['name' => $notifiable->name]))
             ->line(__('Ini adalah email notifikasi uji coba untuk memverifikasi pengaturan email Anda.'))
             ->action(__('Buka Pengaturan Notifikasi'), route('settings.notifications'));
+    }
+
+    public function toTelegram(User $notifiable): string
+    {
+        return "🔔 <b>Uji Notifikasi Family Hub</b>\n\nSaluran notifikasi Telegram Anda aktif dan berfungsi dengan baik.";
     }
 }

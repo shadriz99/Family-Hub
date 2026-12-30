@@ -27,8 +27,9 @@ final class FinanceReminderService
     public function scheduleForItem(PlannedItem $item): void
     {
         $household = $item->household;
-        $today = CarbonImmutable::now($household->timezone)->startOfDay();
-        $dueDate = $item->due_date->startOfDay();
+        $tz = $household->timezone ?: 'Asia/Jakarta';
+        $today = CarbonImmutable::now($tz)->startOfDay();
+        $dueDate = CarbonImmutable::createFromFormat('!Y-m-d', $item->due_date->toDateString(), $tz);
 
         // If item is already settled or cancelled, cancel its reminders
         if (in_array($item->status, [PlannedStatus::Paid, PlannedStatus::Skipped, PlannedStatus::Cancelled], true)) {
@@ -45,7 +46,7 @@ final class FinanceReminderService
         $remindDaysBefore = $this->resolveRemindDaysBefore($item);
         $url = "/finance/plan?period={$item->period}#item-{$item->id}";
 
-        // 1. H-n reminder at 08:00
+        // 1. H-n reminder at 08:00 household local time
         if ($remindDaysBefore > 0) {
             $hnDate = $dueDate->subDays($remindDaysBefore)->setTime(8, 0);
             if ($hnDate->greaterThanOrEqualTo($today)) {
@@ -57,13 +58,13 @@ final class FinanceReminderService
                         'title' => "Pengingat: {$item->name}",
                         'body' => "Jatuh tempo dalam {$remindDaysBefore} hari.",
                         'url' => $url,
-                        'remind_at' => $hnDate,
+                        'remind_at' => $hnDate->utc(),
                     ]
                 );
             }
         }
 
-        // 2. H0 reminder at 08:00
+        // 2. H0 reminder at 08:00 household local time
         $h0Date = $dueDate->setTime(8, 0);
         if ($h0Date->greaterThanOrEqualTo($today)) {
             $this->reminderService->schedule(
@@ -74,14 +75,14 @@ final class FinanceReminderService
                     'title' => "Jatuh Tempo Hari Ini: {$item->name}",
                     'body' => "Pembayaran jatuh tempo hari ini.",
                     'url' => $url,
-                    'remind_at' => $h0Date,
+                    'remind_at' => $h0Date->utc(),
                 ]
             );
         }
 
-        // 3. Overdue-1 reminder at 08:00
+        // 3. Overdue-1 reminder at 08:00 household local time
         $overdue1Date = $dueDate->addDay()->setTime(8, 0);
-        if ($item->isOverdue() && $overdue1Date->greaterThanOrEqualTo($today)) {
+        if ($item->isOverdue($tz) && $overdue1Date->greaterThanOrEqualTo($today)) {
             $this->reminderService->schedule(
                 $household,
                 $item,
@@ -90,7 +91,7 @@ final class FinanceReminderService
                     'title' => "Terlambat: {$item->name}",
                     'body' => "Kewajiban ini telah melewati tanggal jatuh tempo.",
                     'url' => $url,
-                    'remind_at' => $overdue1Date,
+                    'remind_at' => $overdue1Date->utc(),
                 ]
             );
         }

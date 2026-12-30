@@ -13,6 +13,7 @@ use App\Modules\Organizer\Models\Event;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 
@@ -36,9 +37,15 @@ final class Index extends Component
         'tasks' => true,
         'finance_planned' => true,
         'asset_maintenance' => true,
+        'note_reminders' => true,
     ];
 
     public ?string $selectedDate = null;
+
+    public bool $hideExportAmounts = true;
+
+    // Calendar feed subscription modal
+    public bool $showFeedModal = false;
 
     // Quick add event modal
     public bool $showEventModal = false;
@@ -51,7 +58,8 @@ final class Index extends Component
 
     public function mount(): void
     {
-        $now = CarbonImmutable::now();
+        $tz = app(HouseholdContext::class)->current()->timezone ?: 'Asia/Jakarta';
+        $now = CarbonImmutable::now($tz);
         $this->year ??= $now->year;
         $this->month ??= $now->month;
         $this->selectedDate = $now->toDateString();
@@ -60,21 +68,24 @@ final class Index extends Component
 
     public function previousMonth(): void
     {
-        $dt = CarbonImmutable::create($this->year, $this->month, 1)->subMonth();
+        $tz = app(HouseholdContext::class)->current()->timezone ?: 'Asia/Jakarta';
+        $dt = CarbonImmutable::createFromDate($this->year, $this->month, 1, $tz)->subMonth();
         $this->year = $dt->year;
         $this->month = $dt->month;
     }
 
     public function nextMonth(): void
     {
-        $dt = CarbonImmutable::create($this->year, $this->month, 1)->addMonth();
+        $tz = app(HouseholdContext::class)->current()->timezone ?: 'Asia/Jakarta';
+        $dt = CarbonImmutable::createFromDate($this->year, $this->month, 1, $tz)->addMonth();
         $this->year = $dt->year;
         $this->month = $dt->month;
     }
 
     public function goToToday(): void
     {
-        $now = CarbonImmutable::now();
+        $tz = app(HouseholdContext::class)->current()->timezone ?: 'Asia/Jakarta';
+        $now = CarbonImmutable::now($tz);
         $this->year = $now->year;
         $this->month = $now->month;
         $this->selectedDate = $now->toDateString();
@@ -88,6 +99,29 @@ final class Index extends Component
     public function toggleSource(string $key): void
     {
         $this->sourceFilters[$key] = ! ($this->sourceFilters[$key] ?? false);
+    }
+
+    public function enableCalendarFeed(): void
+    {
+        $household = app(HouseholdContext::class)->current();
+        if ($household->calendar_feed_token === null || $household->calendar_feed_token === '') {
+            $household->calendar_feed_token = Str::random(48);
+            $household->save();
+        }
+    }
+
+    public function regenerateCalendarFeed(): void
+    {
+        $household = app(HouseholdContext::class)->current();
+        $household->calendar_feed_token = Str::random(48);
+        $household->save();
+    }
+
+    public function disableCalendarFeed(): void
+    {
+        $household = app(HouseholdContext::class)->current();
+        $household->calendar_feed_token = null;
+        $household->save();
     }
 
     public function createQuickEvent(): void
@@ -107,13 +141,15 @@ final class Index extends Component
             default => $this->eventRrule,
         };
 
+        $tz = $household->timezone ?: 'Asia/Jakarta';
+
         Event::create([
             'household_id' => $household->id,
             'created_by' => $user->id,
             'kind' => EventKind::from($this->eventKind),
             'title' => trim($this->eventTitle),
             'start_date' => $this->eventStartDate,
-            'end_date' => CarbonImmutable::parse($this->eventStartDate)->addDay()->toDateString(),
+            'end_date' => CarbonImmutable::parse($this->eventStartDate, $tz)->addDay()->toDateString(),
             'all_day' => $this->eventAllDay,
             'location' => $this->eventLocation,
             'rrule' => $rrule,
@@ -129,6 +165,8 @@ final class Index extends Component
         /** @var User $user */
         $user = auth()->user();
         $household = app(HouseholdContext::class)->current();
+        $tz = $household->timezone ?: 'Asia/Jakarta';
+        $todayStr = CarbonImmutable::now($tz)->toDateString();
 
         // Active source keys
         $activeSources = array_keys(array_filter($this->sourceFilters));
@@ -136,11 +174,11 @@ final class Index extends Component
         $calendarAggregator = app(CalendarAggregator::class);
 
         if ($this->view === 'agenda') {
-            $from = CarbonImmutable::now()->startOfDay();
+            $from = CarbonImmutable::now($tz)->startOfDay();
             $to = $from->addDays(60)->endOfDay();
         } else {
             // Month view: include padding days to full 7-column grid
-            $startOfMonth = CarbonImmutable::create($this->year, $this->month, 1)->startOfDay();
+            $startOfMonth = CarbonImmutable::createFromDate($this->year, $this->month, 1, $tz)->startOfDay();
             $endOfMonth = $startOfMonth->endOfMonth()->endOfDay();
 
             // Monday as start of week (ISO-8601)
@@ -158,8 +196,12 @@ final class Index extends Component
             $allItems = $allItems->filter(fn (CalendarItem $i) => $i->memberId === null || $i->memberId !== $user->id);
         }
 
-        // Group items by date string (YYYY-MM-DD)
-        $itemsByDate = $allItems->groupBy(fn (CalendarItem $item) => $item->start->toDateString());
+        // Group items by date string (YYYY-MM-DD) in household timezone
+        $itemsByDate = $allItems->groupBy(
+            fn (CalendarItem $item) => $item->allDay
+                ? $item->start->toDateString()
+                : $item->start->setTimezone($tz)->toDateString()
+        );
 
         // Build grid of days for month view
         $gridDays = [];
@@ -171,7 +213,7 @@ final class Index extends Component
                     'date' => $cursor,
                     'dateString' => $dateKey,
                     'isCurrentMonth' => $cursor->month === $this->month,
-                    'isToday' => $cursor->isToday(),
+                    'isToday' => $dateKey === $todayStr,
                     'items' => $itemsByDate->get($dateKey, collect()),
                 ];
                 $cursor = $cursor->addDay();
@@ -181,13 +223,46 @@ final class Index extends Component
         // Selected date items
         $selectedDateItems = $this->selectedDate ? $itemsByDate->get($this->selectedDate, collect()) : collect();
 
-        $monthName = CarbonImmutable::create($this->year, $this->month, 1)->translatedFormat('F Y');
+        $monthName = CarbonImmutable::createFromDate($this->year, $this->month, 1, $tz)->translatedFormat('F Y');
+
+        $exportFrom = $this->view === 'agenda'
+            ? CarbonImmutable::now($tz)->startOfDay()
+            : CarbonImmutable::createFromDate($this->year, $this->month, 1, $tz)->startOfDay();
+        $exportTo = $exportFrom->addMonths(3);
+
+        $exportParams = [
+            'from' => $exportFrom->toDateString(),
+            'to' => $exportTo->toDateString(),
+            'hide_amounts' => $this->hideExportAmounts ? '1' : '0',
+        ];
+        if ($activeSources !== []) {
+            $exportParams['sources'] = $activeSources;
+        }
+        if ($this->memberFilter === 'me') {
+            $exportParams['member'] = $user->id;
+        }
+        $exportUrl = route('organizer.calendar.export', $exportParams);
+
+        $hasExportableItems = $allItems->isNotEmpty()
+            || collect($calendarAggregator->between($household, $exportFrom, $exportTo->endOfDay(), $activeSources))->isNotEmpty();
+
+        $feedToken = $household->calendar_feed_token;
+        $feedUrl = $feedToken !== null && $feedToken !== ''
+            ? route('calendar.feed', ['token' => $feedToken])
+            : null;
+        $googleCalendarSubscribeUrl = $feedUrl !== null
+            ? 'https://calendar.google.com/calendar/r?cid='.urlencode($feedUrl)
+            : null;
 
         return view('modules.organizer.calendar.index', [
             'gridDays' => $gridDays,
             'itemsByDate' => $itemsByDate,
             'selectedDateItems' => $selectedDateItems,
             'monthName' => $monthName,
+            'exportUrl' => $exportUrl,
+            'hasExportableItems' => $hasExportableItems,
+            'feedUrl' => $feedUrl,
+            'googleCalendarSubscribeUrl' => $googleCalendarSubscribeUrl,
         ])->layout('layouts.app', ['title' => 'Kalender Terpadu']);
     }
 }

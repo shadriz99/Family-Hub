@@ -87,9 +87,12 @@ final class ShoppingList extends Model
 
     public function estimatedTotal(): int
     {
-        return (int) $this->items()
+        $items = $this->relationLoaded('items')
+            ? $this->items
+            : $this->items()->whereNotNull('estimated_price')->get();
+
+        return (int) $items
             ->whereNotNull('estimated_price')
-            ->get()
             ->sum(function (ShoppingItem $item): float {
                 return ((float) $item->quantity) * ((int) $item->estimated_price);
             });

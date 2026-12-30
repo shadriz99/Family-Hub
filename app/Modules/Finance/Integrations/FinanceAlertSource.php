@@ -30,6 +30,9 @@ final class FinanceAlertSource implements AlertSource
     {
         return app(\App\Core\Support\HouseholdContext::class)->runInContext($h, function () use ($h): iterable {
             try {
+                if (! $h->hasActiveFinancePeriod()) {
+                    return [];
+                }
                 $resolver = PeriodResolver::for($h);
             } catch (\Throwable) {
                 return [];
@@ -37,7 +40,7 @@ final class FinanceAlertSource implements AlertSource
 
             try {
                 $alerts = [];
-                $today = CarbonImmutable::now($h->timezone)->toDateString();
+                $today = CarbonImmutable::now($h->timezone ?: 'Asia/Jakarta')->toDateString();
                 $currentPeriod = $resolver->current();
                 $periodKey = $currentPeriod->key;
 

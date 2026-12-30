@@ -9,10 +9,13 @@ use App\Core\Support\Period;
 use App\Core\Support\PeriodResolver;
 use App\Modules\Finance\Enums\AllocationCategory;
 use App\Modules\Finance\Enums\Direction;
+use App\Modules\Finance\Enums\PlannedStatus;
 use App\Modules\Finance\Enums\TransactionType;
 use App\Modules\Finance\Models\AllocationPlan;
 use App\Modules\Finance\Models\PlannedItem;
 use App\Modules\Finance\Models\Transaction;
+use App\Modules\Finance\Models\TransactionSplit;
+use Illuminate\Support\Facades\DB;
 
 final class AllocationService
 {
@@ -56,6 +59,8 @@ final class AllocationService
             AllocationCategory::Social,
         ];
 
+        $usedMap = $this->calculateAllUsedAmounts($household, $period);
+
         $allocationsData = [];
         $totalTarget = 0;
 
@@ -71,7 +76,7 @@ final class AllocationService
             $target = (int) floor(($incomeBase * $bps) / 10000);
             $totalTarget += $target;
 
-            $used = $this->calculateUsedAmount($household, $cat, $period);
+            $used = $usedMap[$cat->value] ?? 0;
             $remaining = $target - $used;
 
             $allocationsData[$cat->value] = [
@@ -96,6 +101,7 @@ final class AllocationService
                 ->where('household_id', $household->id)
                 ->where('period', $periodKey)
                 ->where('direction', Direction::Expense)
+                ->whereNotIn('status', [PlannedStatus::Cancelled, PlannedStatus::Skipped])
                 ->whereHas('category', function ($q) {
                     $q->where('default_allocation', AllocationCategory::Debt->value)
                         ->orWhere('system_key', 'loan_installment');
@@ -118,42 +124,81 @@ final class AllocationService
 
     /**
      * Calculates the actual used/placed amount for an allocation category in a period.
-     * BR-FIN-032: Expenses with allocation snapshot + net savings transfers.
+     * BR-FIN-032: Expenses with allocation snapshot (or split category defaults) + net savings transfers.
      */
     public function calculateUsedAmount(Household $household, AllocationCategory $category, Period $period): int
+    {
+        $all = $this->calculateAllUsedAmounts($household, $period);
+
+        return $all[$category->value] ?? 0;
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    private function calculateAllUsedAmounts(Household $household, Period $period): array
     {
         $startDate = $period->start->toDateString();
         $endDate = $period->end->toDateString();
 
-        // 1. Regular expense transactions with this allocation snapshot
-        $expenses = (int) Transaction::query()
+        $totals = [];
+
+        // 1. Non-split expense transactions grouped by allocation snapshot
+        $nonSplitRows = Transaction::query()
+            ->select('allocation', DB::raw('SUM(amount) as total'))
             ->where('household_id', $household->id)
             ->where('type', TransactionType::Expense)
-            ->where('allocation', $category)
+            ->whereNotNull('allocation')
             ->whereBetween('occurred_on', [$startDate, $endDate])
-            ->sum('amount');
+            ->whereDoesntHave('splits')
+            ->groupBy('allocation')
+            ->get();
 
-        if ($category !== AllocationCategory::Savings) {
-            return $expenses;
+        foreach ($nonSplitRows as $row) {
+            $rawAlloc = $row->getRawOriginal('allocation');
+            if (is_string($rawAlloc) && $rawAlloc !== '') {
+                $totals[$rawAlloc] = ($totals[$rawAlloc] ?? 0) + (int) $row->getAttribute('total');
+            }
         }
 
-        // 2. For savings: also add net savings transfers
-        $savingsTransfers = (int) Transaction::query()
+        // 2. Split expense transactions grouped by split category default_allocation (fallback to parent allocation)
+        $splitRows = TransactionSplit::query()
+            ->join('fin_transactions', 'fin_transactions.id', '=', 'fin_transaction_splits.transaction_id')
+            ->leftJoin('fin_categories', 'fin_categories.id', '=', 'fin_transaction_splits.category_id')
+            ->selectRaw('COALESCE(fin_categories.default_allocation, fin_transactions.allocation) as effective_allocation, SUM(fin_transaction_splits.amount) as total')
+            ->where('fin_transactions.household_id', $household->id)
+            ->where('fin_transactions.type', TransactionType::Expense->value)
+            ->whereBetween('fin_transactions.occurred_on', [$startDate, $endDate])
+            ->whereNull('fin_transactions.deleted_at')
+            ->groupBy(DB::raw('COALESCE(fin_categories.default_allocation, fin_transactions.allocation)'))
+            ->get();
+
+        foreach ($splitRows as $row) {
+            $alloc = $row->getAttribute('effective_allocation');
+            if (is_string($alloc) && $alloc !== '') {
+                $totals[$alloc] = ($totals[$alloc] ?? 0) + (int) $row->getAttribute('total');
+            }
+        }
+
+        // 3. Net savings transfers for Savings allocation
+        $savingsTransferRow = Transaction::query()
+            ->selectRaw('
+                SUM(CASE WHEN allocation_reversal_of_id IS NULL THEN amount ELSE 0 END) as transfers,
+                SUM(CASE WHEN allocation_reversal_of_id IS NOT NULL THEN amount ELSE 0 END) as reversals
+            ')
             ->where('household_id', $household->id)
             ->where('type', TransactionType::Transfer)
             ->where('allocation', AllocationCategory::Savings)
-            ->whereNull('allocation_reversal_of_id')
             ->whereBetween('occurred_on', [$startDate, $endDate])
-            ->sum('amount');
+            ->first();
 
-        $reversals = (int) Transaction::query()
-            ->where('household_id', $household->id)
-            ->where('type', TransactionType::Transfer)
-            ->where('allocation', AllocationCategory::Savings)
-            ->whereNotNull('allocation_reversal_of_id')
-            ->whereBetween('occurred_on', [$startDate, $endDate])
-            ->sum('amount');
+        $netSavings = max(
+            0,
+            (int) ($savingsTransferRow?->getAttribute('transfers') ?? 0)
+            - (int) ($savingsTransferRow?->getAttribute('reversals') ?? 0)
+        );
+        $totals[AllocationCategory::Savings->value] = ($totals[AllocationCategory::Savings->value] ?? 0) + $netSavings;
 
-        return $expenses + max(0, $savingsTransfers - $reversals);
+        return $totals;
     }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Finance\Actions;
 
 use App\Models\User;
+use App\Modules\Finance\Enums\AllocationCategory;
 use App\Modules\Finance\Enums\LoanDirection;
 use App\Modules\Finance\Enums\LoanStatus;
 use App\Modules\Finance\Enums\PlannedSource;
@@ -48,6 +49,10 @@ final class AcceleratedLoanSettlement
             throw new InvalidArgumentException('Settlement amount must be greater than zero.');
         }
 
+        if ($account->household_id !== $loan->household_id) {
+            throw new InvalidArgumentException('Account does not belong to the loan household.');
+        }
+
         return DB::transaction(function () use ($loan, $settlementAmount, $account, $settlementDate, $note, $actor): Transaction {
             $type = $loan->direction === LoanDirection::Payable
                 ? TransactionType::Expense
@@ -59,15 +64,13 @@ final class AcceleratedLoanSettlement
             $transaction->type = $type;
             $transaction->account_id = $account->id;
             $transaction->category_id = $loan->category_id;
+            $transaction->allocation = $type === TransactionType::Expense ? AllocationCategory::Debt : null;
             $transaction->amount = $settlementAmount;
             $transaction->occurred_on = $settlementDate;
             $transaction->payee = $loan->counterparty;
             $transaction->note = $note ?? __('finance.accelerated_settlement_note', ['name' => $loan->name]);
             $transaction->created_by = $actor?->id;
             $transaction->save();
-
-            $this->balanceService->bustCache($account->id);
-            TransactionRecorded::dispatch($transaction->id);
 
             // 2. Cancel all remaining unpaid installments
             PlannedItem::query()
@@ -84,7 +87,11 @@ final class AcceleratedLoanSettlement
             $loan->paid_off_at = $settlementDate;
             $loan->save();
 
-            LoanPaidOff::dispatch($loan->id);
+            DB::afterCommit(function () use ($account, $transaction, $loan): void {
+                $this->balanceService->bustCache($account->id);
+                TransactionRecorded::dispatch($transaction->id);
+                LoanPaidOff::dispatch($loan->id);
+            });
 
             return $transaction;
         });

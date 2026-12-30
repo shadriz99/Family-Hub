@@ -6,8 +6,10 @@ namespace App\Core\Services;
 
 use App\Core\Contracts\HouseholdExporter;
 use App\Core\Models\Household;
+use App\Core\Support\HouseholdContext;
 use Illuminate\Support\Facades\File;
 use RuntimeException;
+use Throwable;
 use ZipArchive;
 
 final class HouseholdExportService
@@ -15,8 +17,10 @@ final class HouseholdExportService
     /**
      * @param iterable<HouseholdExporter> $exporters
      */
-    public function __construct(private readonly iterable $exporters)
-    {
+    public function __construct(
+        private readonly iterable $exporters,
+        private readonly HouseholdContext $context,
+    ) {
     }
 
     /**
@@ -33,7 +37,7 @@ final class HouseholdExportService
 
         $timestamp = now($household->timezone)->format('Ymd_His');
         $zipFilename = sprintf('household_%s_%s.zip', $household->getKey(), $timestamp);
-        $zipPath = $exportDir.DIRECTORY_SEPARATOR.$zipFilename;
+        $zipPath = $exportDir . DIRECTORY_SEPARATOR . $zipFilename;
 
         $zip = new ZipArchive();
 
@@ -41,36 +45,44 @@ final class HouseholdExportService
             throw new RuntimeException("Gagal membuat arsip ZIP pada path: {$zipPath}");
         }
 
-        // Add root metadata
-        $metadata = [
-            'household_id' => $household->getKey(),
-            'name' => $household->name,
-            'exported_at' => now()->toIso8601String(),
-            'app_version' => config('app.version', '1.0.0'),
-        ];
-        $zip->addFromString('manifest.json', json_encode($metadata, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '');
+        try {
+            $metadata = [
+                'household_id' => $household->getKey(),
+                'name' => $household->name,
+                'exported_at' => now($household->timezone)->toIso8601String(),
+                'app_version' => config('app.version', '1.0.0'),
+            ];
+            $zip->addFromString('manifest.json', json_encode($metadata, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '');
 
-        foreach ($this->exporters as $exporter) {
-            $module = $exporter->module();
+            $this->context->runInContext($household, function () use ($household, $zip): void {
+                foreach ($this->exporters as $exporter) {
+                    $module = $exporter->module();
 
-            // Skip if module is disabled (core is always enabled)
-            if ($module !== 'core' && ! (bool) config("modules.{$module}", false)) {
-                continue;
+                    if ($module !== 'core' && ! (bool) config("modules.{$module}", false)) {
+                        continue;
+                    }
+
+                    $files = $exporter->export($household);
+
+                    foreach ($files as $relativePath => $content) {
+                        $payload = is_string($content)
+                            ? $content
+                            : (json_encode($content, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '');
+
+                        $zip->addFromString($relativePath, $payload);
+                    }
+                }
+            });
+
+            $zip->close();
+
+            return $zipPath;
+        } catch (Throwable $e) {
+            $zip->close();
+            if (File::exists($zipPath)) {
+                @unlink($zipPath);
             }
-
-            $files = $exporter->export($household);
-
-            foreach ($files as $relativePath => $content) {
-                $payload = is_string($content)
-                    ? $content
-                    : (json_encode($content, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '');
-
-                $zip->addFromString($relativePath, $payload);
-            }
+            throw $e;
         }
-
-        $zip->close();
-
-        return $zipPath;
     }
 }

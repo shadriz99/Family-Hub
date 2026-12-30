@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Modules\Asset\Http\Controllers\AssetMediaController;
 use App\Modules\Asset\Livewire\Assets\Form as AssetForm;
 use App\Modules\Asset\Livewire\Assets\Index as AssetIndex;
 use App\Modules\Asset\Livewire\Assets\Show as AssetShow;
+use App\Modules\Asset\Livewire\Categories\Index as CategoryIndex;
 use App\Modules\Asset\Livewire\Documents\Form as DocumentForm;
 use App\Modules\Asset\Livewire\Documents\Index as DocumentIndex;
 use App\Modules\Asset\Livewire\Documents\Show as DocumentShow;
@@ -49,15 +51,23 @@ Route::middleware(['auth', 'verified', 'onboarded'])->group(function (): void {
     // Locations
     Route::get('/assets/locations', LocationIndex::class)->name('assets.locations');
 
+    // Categories
+    Route::get('/assets/categories', CategoryIndex::class)->name('assets.categories');
+
     // Maintenance Plan form
     Route::get('/assets/{asset}/plans/create', MaintenanceForm::class)->name('assets.plans.create');
     Route::get('/assets/plans/{plan}/edit', MaintenanceForm::class)->name('assets.plans.edit');
 
     // Service Record form
     Route::get('/assets/{asset}/services/create', ServiceForm::class)->name('assets.services.create');
+    Route::get('/assets/services/{service}/edit', ServiceForm::class)->name('assets.services.edit');
 
     // Asset Document create for specific asset
     Route::get('/assets/{asset}/documents/create', DocumentForm::class)->name('assets.asset_documents.create');
+
+    // Private Asset Media Attachments
+    Route::get('/assets/media/{media}', [AssetMediaController::class, 'show'])->name('assets.media.show');
+    Route::delete('/assets/media/{media}', [AssetMediaController::class, 'destroy'])->name('assets.media.destroy');
 
     // Asset Detail & Edit (last to prevent matching collisions)
     Route::get('/assets/{asset}', AssetShow::class)->name('assets.show');

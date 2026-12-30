@@ -19,6 +19,8 @@ use App\Core\Services\HouseholdExportService;
 use App\Core\Support\HouseholdContext;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Events\ConnectionEstablished;
+use Illuminate\Queue\Events\JobFailed;
+use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
@@ -30,17 +32,17 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        $this->app->singleton(HouseholdContext::class);
+        $this->app->scoped(HouseholdContext::class);
 
-        $this->app->singleton(CalendarAggregator::class, function ($app) {
+        $this->app->scoped(CalendarAggregator::class, function ($app) {
             return new CalendarAggregator($app);
         });
 
-        $this->app->singleton(AlertAggregator::class, function ($app) {
+        $this->app->scoped(AlertAggregator::class, function ($app) {
             return new AlertAggregator($app);
         });
 
-        $this->app->singleton(DashboardManager::class, function ($app) {
+        $this->app->scoped(DashboardManager::class, function ($app) {
             return new DashboardManager(
                 $app->tagged('dashboard.widgets'),
                 $app->make(AlertAggregator::class),
@@ -50,8 +52,11 @@ class AppServiceProvider extends ServiceProvider
 
         $this->app->tag([CoreHouseholdExporter::class], 'household.exporters');
 
-        $this->app->singleton(HouseholdExportService::class, function ($app) {
-            return new HouseholdExportService($app->tagged('household.exporters'));
+        $this->app->scoped(HouseholdExportService::class, function ($app) {
+            return new HouseholdExportService(
+                $app->tagged('household.exporters'),
+                $app->make(HouseholdContext::class),
+            );
         });
     }
 
@@ -72,6 +77,12 @@ class AppServiceProvider extends ServiceProvider
                 SendTestEmailCommand::class,
             ]);
         }
+
+        Event::listen([JobProcessed::class, JobFailed::class], function (JobProcessed|JobFailed $event): void {
+            if ($event->connectionName !== 'sync') {
+                app(HouseholdContext::class)->forget();
+            }
+        });
 
         Event::listen(ConnectionEstablished::class, function (ConnectionEstablished $event): void {
             if ($event->connection->getDriverName() === 'sqlite') {

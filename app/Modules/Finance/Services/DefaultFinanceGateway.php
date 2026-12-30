@@ -39,7 +39,8 @@ final class DefaultFinanceGateway implements FinanceGateway
         $household = $this->context->current();
 
         return DB::transaction(function () use ($data, $household): string {
-            $category = Category::query()->findOrFail($data->categoryId);
+            $account = Account::query()->where('household_id', $household->id)->findOrFail($data->accountId);
+            $category = Category::query()->where('household_id', $household->id)->findOrFail($data->categoryId);
 
             $allocation = $data->allocation !== null
                 ? AllocationCategory::tryFrom($data->allocation)
@@ -52,7 +53,7 @@ final class DefaultFinanceGateway implements FinanceGateway
             $tx = new Transaction();
             $tx->household_id = $household->id;
             $tx->type = TransactionType::Expense;
-            $tx->account_id = $data->accountId;
+            $tx->account_id = $account->id;
             $tx->category_id = $category->id;
             $tx->amount = $data->amount;
             $tx->occurred_on = $data->occurredOn;
@@ -63,8 +64,10 @@ final class DefaultFinanceGateway implements FinanceGateway
             $tx->allocation = $allocation;
             $tx->save();
 
-            $this->balanceService->bustCache($data->accountId);
-            TransactionRecorded::dispatch($tx->id);
+            DB::afterCommit(function () use ($account, $tx): void {
+                $this->balanceService->bustCache($account->id);
+                TransactionRecorded::dispatch($tx->id);
+            });
 
             return $tx->id;
         });
@@ -72,17 +75,23 @@ final class DefaultFinanceGateway implements FinanceGateway
 
     public function updateExpense(string $transactionId, ExpenseData $data): void
     {
-        DB::transaction(function () use ($transactionId, $data): void {
-            /** @var Transaction $tx */
-            $tx = Transaction::query()->findOrFail($transactionId);
-            $oldAccountId = $tx->account_id;
+        $household = $this->context->current();
 
-            $category = Category::query()->findOrFail($data->categoryId);
+        DB::transaction(function () use ($transactionId, $data, $household): void {
+            /** @var Transaction $tx */
+            $tx = Transaction::query()->where('household_id', $household->id)->findOrFail($transactionId);
+            $oldAccountId = $tx->account_id;
+            $oldToAccountId = $tx->to_account_id;
+            $oldPlannedItemId = $tx->planned_item_id;
+            $oldCategoryId = $tx->category_id;
+
+            $account = Account::query()->where('household_id', $household->id)->findOrFail($data->accountId);
+            $category = Category::query()->where('household_id', $household->id)->findOrFail($data->categoryId);
             $allocation = $data->allocation !== null
                 ? AllocationCategory::tryFrom($data->allocation)
                 : $category->default_allocation;
 
-            $tx->account_id = $data->accountId;
+            $tx->account_id = $account->id;
             $tx->category_id = $category->id;
             $tx->amount = $data->amount;
             $tx->occurred_on = $data->occurredOn;
@@ -93,8 +102,16 @@ final class DefaultFinanceGateway implements FinanceGateway
             $tx->allocation = $allocation;
             $tx->save();
 
-            $this->balanceService->bustCache($oldAccountId, $data->accountId);
-            TransactionUpdated::dispatch($tx->id, $oldAccountId);
+            DB::afterCommit(function () use ($oldAccountId, $oldToAccountId, $oldPlannedItemId, $oldCategoryId, $account, $tx): void {
+                $this->balanceService->bustCache($oldAccountId, $account->id);
+                TransactionUpdated::dispatch(
+                    $tx->id,
+                    $oldAccountId,
+                    $oldToAccountId,
+                    $oldPlannedItemId,
+                    $oldCategoryId,
+                );
+            });
         });
     }
 
@@ -110,8 +127,10 @@ final class DefaultFinanceGateway implements FinanceGateway
 
             $tx->delete();
 
-            $this->balanceService->bustCache($accountId);
-            TransactionDeleted::dispatch($transactionId, $accountId, $toAccountId, $plannedItemId, $categoryId);
+            DB::afterCommit(function () use ($transactionId, $accountId, $toAccountId, $plannedItemId, $categoryId): void {
+                $this->balanceService->bustCache($accountId);
+                TransactionDeleted::dispatch($transactionId, $accountId, $toAccountId, $plannedItemId, $categoryId);
+            });
         });
     }
 

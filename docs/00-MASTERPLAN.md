@@ -661,6 +661,7 @@ Teks notifikasi WAJIB singkat (≤ 120 karakter) dan berisi URL tujuan.
 - zrok adalah metode akses jarak jauh untuk rilis awal. Jangan mengekspos port Nginx/PHP-FPM/database langsung ke internet; batasi listener internal sesuai topologi.
 - HTTPS, forwarded headers, domain/URL publik, cookie aman, dan health check harus diverifikasi end-to-end melalui zrok—jangan hanya menguji akses localhost.
 - Cloudflare Tunnel adalah opsi migrasi saat skala membesar, bukan prasyarat rilis awal. Sebelum migrasi, tentukan pemicu skala dan uji perubahan DNS/hostname, HTTPS/proxy headers, sesi/cookie, notifikasi, serta periode overlap/rollback. Jangan menjalankan dua jalur publik bersamaan tanpa pembatasan akses yang eksplisit.
+- **Catatan runtime aktual (LOG-082, 2026-12-07):** Host Odroid-C2 aktual menjalankan **Cloudflare Tunnel (`cloudflared`) → FrankenPHP (`v1.14.1`, PHP 8.6.0, Caddy `v2.11.9`) + Laravel Octane (`v2.26.0`)** pada `:80` (`family-hub-octane.service`), serta queue drain via cron `--stop-when-empty` (`/etc/cron.d/family-hub-queue`); `nginx` dan `php8.5-fpm` dipertahankan terkonfigurasi dalam kondisi nonaktif sebagai jalur fallback (belum diformalkan melalui ADR terpisah — lihat `P-23`).
 
 ### 13.2 Backup
 - `spatie/laravel-backup` harian 02:00: DB + `storage/app/private`.
@@ -673,7 +674,7 @@ Teks notifikasi WAJIB singkat (≤ 120 karakter) dan berisi URL tujuan.
 | Env | Keterangan |
 |---|---|
 | `local` | Laptop developer / AI agent sandbox, SQLite |
-| `production` | Server rumah: Odroid-C2 (RAM 2GB, Cortex-A53 ARM64, Armbian Minimal, eMMC, Nginx, PHP-FPM, SQLite WAL, zero-daemon Redis) |
+| `production` | Server rumah: Odroid-C2 (RAM 2GB, Cortex-A53 ARM64, Armbian Ubuntu 26.04 ARM64, eMMC, FrankenPHP + Laravel Octane, SQLite WAL, zero-daemon Redis; Nginx/PHP-FPM sebagai fallback) |
 (Tidak ada staging terpisah; gunakan branch + data seed untuk UAT.)
 
 ### 13.4 Scheduler (ringkas semua modul)

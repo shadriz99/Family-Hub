@@ -22,7 +22,7 @@
     </div>
 
     @if (session()->has('message'))
-        <div class="rounded-2xl bg-[#28543e] dark:bg-[#bad6ae]/10 p-4 text-xs sm:text-sm font-semibold text-[#28543e] dark:text-[#bad6ae]">
+        <div class="rounded-2xl bg-[#28543e]/10 dark:bg-[#bad6ae]/10 p-4 text-xs sm:text-sm font-semibold text-[#28543e] dark:text-[#bad6ae]">
             {{ session('message') }}
         </div>
     @endif
@@ -94,7 +94,7 @@
                         Peringatan Cicilan: {{ $allocationSummary['debt_ratio'] }}% (>30%)
                     </span>
                 @elseif($allocationSummary['debt_ratio'] !== null)
-                    <span class="rounded-full bg-[#28543e] dark:bg-[#bad6ae]/10 px-3 py-1 text-xs font-semibold text-[#28543e] dark:text-[#bad6ae]">
+                    <span class="rounded-full bg-[#28543e]/10 dark:bg-[#bad6ae]/10 px-3 py-1 text-xs font-semibold text-[#28543e] dark:text-[#bad6ae]">
                         Rasio Cicilan: {{ $allocationSummary['debt_ratio'] }}%
                     </span>
                 @endif
@@ -123,6 +123,117 @@
                     </div>
                 </div>
             @endforeach
+        </div>
+    </div>
+
+    {{-- Planned Income Section ("Rencana Pemasukan") --}}
+    <div class="rounded-3xl border border-current/10 bg-[#fffefa] p-5 sm:p-6 shadow-sm transition-colors dark:bg-[#1f2c25]">
+        <div class="mb-4 flex items-center justify-between">
+            <div>
+                <h2 class="text-base font-bold text-[#263c32] dark:text-[#f3f1e8]">Rencana Pemasukan</h2>
+                <p class="text-xs text-current/60">Gaji, pemasukan rutin, cicilan piutang, & target pendapatan periode ini</p>
+            </div>
+            <span class="rounded-full bg-[#28543e]/10 dark:bg-[#bad6ae]/15 px-3 py-1 text-xs font-bold text-[#28543e] dark:text-[#bad6ae]">
+                {{ $incomeItems->count() }} item
+            </span>
+        </div>
+
+        <div class="space-y-2">
+            @forelse($incomeItems as $item)
+                @php
+                    $isPaid = $item->status->value === 'paid' || $item->paid_before_tracking;
+                    $isSkipped = in_array($item->status->value, ['skipped', 'cancelled'], true);
+                    $isPartial = $item->status->value === 'partial';
+                    $incBadge = $isPaid ? 'Diterima' : ($isPartial ? 'Sebagian' : ($isSkipped ? 'Dilewati' : 'Rencana'));
+                    $incBadgeColor = $isPaid
+                        ? 'bg-[#28543e]/10 dark:bg-[#bad6ae]/20 text-[#28543e] dark:text-[#bad6ae]'
+                        : ($isPartial
+                            ? 'bg-amber-500/20 text-[#87571f] dark:text-[#edc48b]'
+                            : ($isSkipped
+                                ? 'bg-current/10 text-current/50'
+                                : 'bg-blue-500/10 text-blue-600 dark:text-blue-400'));
+                @endphp
+                <div id="item-{{ $item->id }}" class="flex flex-col sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-current/10 bg-current/5 p-3.5 gap-3">
+                    <div class="flex items-center gap-3">
+                        <div class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#28543e]/10 dark:bg-[#bad6ae]/15 text-[#28543e] dark:text-[#bad6ae]">
+                            @if($item->source_type->value === 'loan')
+                                <x-heroicon-o-document-currency-bangladeshi class="size-5" />
+                            @elseif($item->source_type->value === 'recurring_bill')
+                                <x-heroicon-o-arrow-path class="size-5" />
+                            @else
+                                <x-heroicon-o-arrow-down-left class="size-5" />
+                            @endif
+                        </div>
+                        <div>
+                            <div class="flex items-center gap-2">
+                                <span class="text-sm font-bold text-[#263c32] dark:text-[#f3f1e8]">{{ $item->name }}</span>
+                                <span class="rounded px-1.5 py-0.5 text-[10px] font-bold {{ $incBadgeColor }}">{{ $incBadge }}</span>
+                            </div>
+                            <div class="text-xs text-current/60 flex flex-wrap items-center gap-2">
+                                <span>Target tanggal: {{ $item->due_date->translatedFormat('d M Y') }}</span>
+                                @if($item->category)
+                                    <span>&bull;</span>
+                                    <span>{{ $item->category->name }}</span>
+                                @endif
+                                @if($item->account)
+                                    <span>&bull;</span>
+                                    <span>{{ $item->account->name }}</span>
+                                @endif
+                            </div>
+                            @if($item->status_reason)
+                                <div class="text-[11px] italic text-current/50">Alasan: {{ $item->status_reason }}</div>
+                            @endif
+                        </div>
+                    </div>
+
+                    <div class="flex items-center justify-between sm:justify-end gap-3 self-end sm:self-auto w-full sm:w-auto">
+                        <div class="text-right">
+                            <div class="text-sm font-black text-[#28543e] dark:text-[#bad6ae]">
+                                +<x-money :amount="$isPaid ? $item->amount : $item->remainingAmount()" />
+                            </div>
+                            @if($item->paid_amount > 0 && $item->paid_amount < $item->amount)
+                                <div class="text-[10px] text-current/50">
+                                    Diterima: <x-money :amount="$item->paid_amount" /> dari <x-money :amount="$item->amount" />
+                                </div>
+                            @endif
+                        </div>
+
+                        <div class="flex items-center gap-1.5">
+                            @if(in_array($item->status->value, ['planned', 'partial'], true))
+                                <button wire:click="openPay('{{ $item->id }}')"
+                                        class="rounded-xl bg-[#28543e] px-3 py-1.5 text-xs font-bold text-white dark:bg-[#bad6ae] dark:text-[#151f1b] shadow-sm hover:opacity-90 active:scale-95">
+                                    Terima
+                                </button>
+                                <button wire:click="openSkip('{{ $item->id }}')"
+                                        class="rounded-xl px-2.5 py-1.5 text-xs font-semibold text-current/60 hover:bg-current/10">
+                                    Lewati
+                                </button>
+                            @elseif($item->status->value === 'skipped')
+                                <button wire:click="unskipItem('{{ $item->id }}')"
+                                        class="rounded-xl px-2.5 py-1.5 text-xs font-semibold text-blue-600 hover:bg-blue-500/10">
+                                    Batalkan Skip
+                                </button>
+                            @endif
+
+                            <button wire:click="openEdit('{{ $item->id }}')"
+                                    title="Edit Rencana"
+                                    class="rounded-xl p-1.5 text-current/50 hover:text-current hover:bg-current/10 transition-colors">
+                                <x-heroicon-o-pencil class="size-4" />
+                            </button>
+                            <button wire:confirm="Apakah Anda yakin ingin menghapus rencana '{{ $item->name }}'?"
+                                    wire:click="deleteItem('{{ $item->id }}')"
+                                    title="Hapus Rencana"
+                                    class="rounded-xl p-1.5 text-rose-400 hover:text-[#ad3f45] hover:bg-rose-500/10 transition-colors">
+                                <x-heroicon-o-trash class="size-4" />
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            @empty
+                <div class="rounded-2xl border border-dashed border-current/15 p-8 text-center text-xs text-current/60">
+                    Belum ada rencana pemasukan tercatat pada periode ini.
+                </div>
+            @endforelse
         </div>
     </div>
 
@@ -186,7 +297,7 @@
                     </h3>
                     <div class="space-y-2">
                         @foreach($paidItems as $item)
-                            @include('finance::plan._obligation_row', ['item' => $item, 'badge' => 'Lunas', 'badgeColor' => 'bg-[#28543e] dark:bg-[#bad6ae]/20 text-[#28543e]'])
+                            @include('finance::plan._obligation_row', ['item' => $item, 'badge' => 'Lunas', 'badgeColor' => 'bg-[#28543e]/10 dark:bg-[#bad6ae]/20 text-[#28543e] dark:text-[#bad6ae]'])
                         @endforeach
                     </div>
                 </div>
@@ -218,19 +329,25 @@
     @if($showPayModal)
         <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
             <div class="w-full max-w-md rounded-3xl border border-current/10 bg-[#fffefa] p-6 shadow-2xl transition-colors dark:bg-[#1f2c25]">
-                <h3 class="text-lg font-black text-[#263c32] dark:text-[#f3f1e8]">Bayar Kewajiban</h3>
+                <h3 class="text-lg font-black text-[#263c32] dark:text-[#f3f1e8]">
+                    {{ $payItemDirection === 'income' ? 'Terima Pemasukan' : 'Bayar Kewajiban' }}
+                </h3>
                 <p class="mt-1 text-xs text-current/60">{{ $payItemName }}</p>
 
                 <form wire:submit.prevent="executePayment" class="mt-4 space-y-4">
                     <div>
-                        <label class="block text-xs font-bold text-current/70">Nominal Pembayaran (Rp)</label>
+                        <label class="block text-xs font-bold text-current/70">
+                            {{ $payItemDirection === 'income' ? 'Nominal Diterima (Rp)' : 'Nominal Pembayaran (Rp)' }}
+                        </label>
                         <input type="text" wire:model="payAmount"
                                class="mt-1 w-full rounded-xl border border-current/20 bg-transparent px-3 py-2 text-base font-bold focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:outline-none" />
                         @error('payAmount') <span class="text-xs text-[#ad3f45]">{{ $message }}</span> @enderror
                     </div>
 
                     <div>
-                        <label class="block text-xs font-bold text-current/70">Bayar Menggunakan Akun</label>
+                        <label class="block text-xs font-bold text-current/70">
+                            {{ $payItemDirection === 'income' ? 'Masuk ke Akun' : 'Bayar Menggunakan Akun' }}
+                        </label>
                         <select wire:model="payAccountId"
                                 class="mt-1 w-full rounded-xl border border-current/20 bg-transparent px-3 py-2 text-sm focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:outline-none">
                             @foreach($accounts as $acc)
@@ -241,7 +358,9 @@
                     </div>
 
                     <div>
-                        <label class="block text-xs font-bold text-current/70">Tanggal Bayar</label>
+                        <label class="block text-xs font-bold text-current/70">
+                            {{ $payItemDirection === 'income' ? 'Tanggal Diterima' : 'Tanggal Bayar' }}
+                        </label>
                         <input type="date" wire:model="payDate"
                                class="mt-1 w-full rounded-xl border border-current/20 bg-transparent px-3 py-2 text-sm focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:outline-none" />
                     </div>
@@ -259,7 +378,7 @@
                         </button>
                         <button type="submit"
                                 class="rounded-xl bg-[#28543e] px-5 py-2 text-xs font-bold text-white dark:bg-[#bad6ae] dark:text-[#151f1b] shadow-sm hover:opacity-90">
-                            Konfirmasi Bayar
+                            {{ $payItemDirection === 'income' ? 'Konfirmasi Terima' : 'Konfirmasi Bayar' }}
                         </button>
                     </div>
                 </form>
@@ -271,8 +390,12 @@
     @if($showSkipModal)
         <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
             <div class="w-full max-w-md rounded-3xl border border-current/10 bg-[#fffefa] p-6 shadow-2xl transition-colors dark:bg-[#1f2c25]">
-                <h3 class="text-lg font-black text-[#263c32] dark:text-[#f3f1e8]">Lewati Kewajiban Ini</h3>
-                <p class="mt-1 text-xs text-current/60">Sertakan alasan mengapa pembayaran ini dilewati pada periode berjalan.</p>
+                <h3 class="text-lg font-black text-[#263c32] dark:text-[#f3f1e8]">
+                    {{ $skipItemDirection === 'income' ? 'Lewati Rencana Pemasukan' : 'Lewati Kewajiban Ini' }}
+                </h3>
+                <p class="mt-1 text-xs text-current/60">
+                    {{ $skipItemDirection === 'income' ? 'Sertakan alasan mengapa pemasukan ini dilewati pada periode berjalan.' : 'Sertakan alasan mengapa pembayaran ini dilewati pada periode berjalan.' }}
+                </p>
 
                 <form wire:submit.prevent="executeSkip" class="mt-4 space-y-4">
                     <div>
@@ -302,13 +425,28 @@
         <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
             <div class="w-full max-w-md rounded-3xl border border-current/10 bg-[#fffefa] p-6 shadow-2xl transition-colors dark:bg-[#1f2c25]">
                 <h3 class="text-lg font-black text-[#263c32] dark:text-[#f3f1e8]">
-                    {{ $manualItemId ? 'Edit Rencana' : 'Tambah Rencana Pengeluaran Sekali' }}
+                    {{ $manualItemId ? 'Edit Rencana' : ($manualDirection === 'income' ? 'Tambah Rencana Pemasukan' : 'Tambah Rencana Pengeluaran') }}
                 </h3>
 
                 <form wire:submit.prevent="saveManualItem" class="mt-4 space-y-4">
                     <div>
+                        <label class="block text-xs font-bold text-current/70 mb-1.5">Jenis Rencana</label>
+                        <div class="flex rounded-xl border border-current/15 bg-current/5 p-1">
+                            <button type="button" wire:click="setManualDirection('expense')"
+                                    class="flex-1 rounded-lg py-1.5 text-xs font-bold transition-all {{ $manualDirection === 'expense' ? 'bg-[#ad3f45] text-white dark:bg-[#ffafb1] dark:text-[#151f1b] shadow-sm' : 'text-current/70 hover:bg-current/10' }}">
+                                Pengeluaran
+                            </button>
+                            <button type="button" wire:click="setManualDirection('income')"
+                                    class="flex-1 rounded-lg py-1.5 text-xs font-bold transition-all {{ $manualDirection === 'income' ? 'bg-[#28543e] text-white dark:bg-[#bad6ae] dark:text-[#151f1b] shadow-sm' : 'text-current/70 hover:bg-current/10' }}">
+                                Pemasukan
+                            </button>
+                        </div>
+                        @error('manualDirection') <span class="text-xs text-[#ad3f45]">{{ $message }}</span> @enderror
+                    </div>
+
+                    <div>
                         <label class="block text-xs font-bold text-current/70">Nama Rencana</label>
-                        <input type="text" wire:model="manualName" placeholder="mis. Beli Kasur Baru, Servis AC"
+                        <input type="text" wire:model="manualName" placeholder="{{ $manualDirection === 'income' ? 'mis. Bonus Proyek, Gaji Freelance' : 'mis. Beli Kasur Baru, Servis AC' }}"
                                class="mt-1 w-full rounded-xl border border-current/20 bg-transparent px-3 py-2 text-sm focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:outline-none" />
                         @error('manualName') <span class="text-xs text-[#ad3f45]">{{ $message }}</span> @enderror
                     </div>
@@ -318,8 +456,8 @@
                         <select wire:model="manualCategoryId"
                                 class="mt-1 w-full rounded-xl border border-current/20 bg-transparent px-3 py-2 text-sm focus:border-[#28543e] dark:focus:border-[#bad6ae] focus:outline-none">
                             <option value="">-- Pilih Kategori --</option>
-                            @foreach($categories as $cat)
-                                <option value="{{ $cat->id }}">{{ $cat->name }}</option>
+                            @foreach($manualCategories as $cat)
+                                <option value="{{ $cat->id }}">{{ $cat->parent ? $cat->parent->name . ' › ' : '' }}{{ $cat->name }}</option>
                             @endforeach
                         </select>
                         @error('manualCategoryId') <span class="text-xs text-[#ad3f45]">{{ $message }}</span> @enderror

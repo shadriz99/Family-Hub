@@ -37,4 +37,12 @@ return [
         ],
     ],
 
+    'android_twa' => [
+        'package_name' => env('ANDROID_TWA_PACKAGE_NAME', 'id.web.digitizer.familyhub'),
+        'sha256_fingerprints' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('ANDROID_TWA_SHA256_FINGERPRINT', ''))
+        ))),
+    ],
+
 ];
